@@ -16,7 +16,7 @@ export function configDir(env: Env = process.env, home: string = os.homedir(), c
     throw new UserError(`SENSAI_GSC_CONFIG_DIR is not a full path: ${override}`, "use an absolute path outside your project folder");
   }
   const rel = path.relative(realOrSelf(cwd), realOrSelf(override));
-  if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) {
+  if (!isOutside(rel)) {
     throw new UserError("SENSAI_GSC_CONFIG_DIR is inside the working directory", "use a folder outside your project, e.g. ~/.config/sensai");
   }
   return override;
@@ -43,20 +43,26 @@ export function realOrSelf(p: string): string {
   }
 }
 
-/** Relative exports cannot escape cwd, even via an existing symlink to a parent directory. */
-export function resolveOutDir(cwd: string, out: string, noSymlinks = false): { abs: string; rel: string } {
-  if (path.isAbsolute(out)) throw new UserError("out must be a relative folder", "use a name like data or exports/gsc");
+function isOutside(relative: string): boolean {
+  return relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+}
+
+/** Exports cannot escape cwd, even via an existing symlink to a parent directory. */
+export function resolveOutDir(cwd: string, out: string, noSymlinks = false, maxRelativeLength = Infinity): { abs: string; rel: string } {
+  if (!out || out.startsWith("~") || out.includes("\0")) throw new UserError("out must be a folder inside the working directory", "use a name like data or exports/gsc");
   const abs = path.resolve(cwd, out);
   const lexical = path.relative(cwd, abs);
-  if (lexical.startsWith("..") || path.isAbsolute(lexical)) throw new UserError("out must stay inside the working directory", "use a name like data or exports/gsc");
+  if (isOutside(lexical)) throw new UserError("out must stay inside the working directory", "use a name like data or exports/gsc");
+  const rel = lexical || ".";
+  if (rel.length > maxRelativeLength) throw new UserError(`out is longer than ${maxRelativeLength} characters relative to the working directory`, "use a shorter folder such as data or exports/gsc");
   const inside = path.relative(realOrSelf(cwd), realOrSelf(abs));
-  if (inside.startsWith("..") || path.isAbsolute(inside)) {
+  if (isOutside(inside)) {
     throw new UserError("out resolves outside the working directory (symlink)", "use a normal folder inside the working directory");
   }
   if (noSymlinks) {
     for (let dir = abs; dir !== path.resolve(cwd); dir = path.dirname(dir)) assertNotSymlink(dir);
   }
-  return { abs, rel: lexical || "." };
+  return { abs, rel };
 }
 
 export function assertNotSymlink(p: string): void {

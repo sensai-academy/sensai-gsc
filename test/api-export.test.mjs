@@ -106,7 +106,9 @@ test("export writes the three CSVs with exact columns, escaping, and a meta file
   assert.deepEqual(readdirSync(out).sort(), ["gsc-meta.json", "gsc-pages.csv", "gsc-queries.csv", "gsc-query-page.csv"]);
   // Golden bytes include the refreshed access provenance; the course CSVs are unchanged.
   const rawMeta = readFileSync(path.join(out, "gsc-meta.json"), "utf8");
-  assert.equal(rawMeta.replace(/sensai-gsc@\d+\.\d+\.\d+/, "sensai-gsc@VERSION"), `{
+  const note = ',\n  "anonymized_queries_note": "Google omits anonymized queries from query rows; whole-period totals may therefore exceed the sum of those rows."';
+  assert.ok(rawMeta.includes(note));
+  assert.equal(rawMeta.replace(note, "").replace(/sensai-gsc@\d+\.\d+\.\d+/, "sensai-gsc@VERSION"), `{
   "property": "sc-domain:a.com",
   "mode": "own",
   "permission_level": "siteFullUser",
@@ -153,7 +155,8 @@ test("CLI: fresh and switched exports use their own provenance; check cannot rel
 
   run("export", "--property", "sc-domain:a.com", "--out", "fresh");
   const fresh = readMeta(path.join(dir, "fresh", "gsc-meta.json"));
-  assert.deepEqual(Object.keys(fresh).sort(), exportMetaKeys);
+  assert.deepEqual(Object.keys(fresh).sort(), [...exportMetaKeys, "anonymized_queries_note"].sort());
+  assert.match(fresh.anonymized_queries_note, /Google omits anonymized queries/);
   assert.equal(fresh.permission_level, "siteRestrictedUser");
   assert.ok(Number.isFinite(Date.parse(fresh.checked_at)));
   assert.ok(Date.parse(fresh.checked_at) <= Date.parse(fresh.retrieved_at));
@@ -163,7 +166,7 @@ test("CLI: fresh and switched exports use their own provenance; check cannot rel
   writeMeta(metaPath, { ...readMeta(metaPath), checked_at: "2000-01-01T00:00:00.000Z" });
   run("export", "--property", "sc-domain:a.com");
   const meta = readMeta(metaPath);
-  assert.deepEqual(Object.keys(meta).sort(), exportMetaKeys);
+  assert.deepEqual(Object.keys(meta).sort(), [...exportMetaKeys, "anonymized_queries_note"].sort());
   assert.equal(meta.property, "sc-domain:a.com");
   assert.equal(meta.permission_level, "siteRestrictedUser");
   assert.ok(Date.parse(meta.checked_at) > Date.parse("2000-01-01"));
@@ -256,7 +259,8 @@ test("READ-ONLY BY CONSTRUCTION: no write verbs, no write endpoints, one scope, 
   assert.equal([...api.matchAll(/this\.request[<(]/g)].length, requests.length, "all requests must match the allowlist");
   assert.deepEqual(requests, [
     "GET /sites",
-    "GET /sites/${encodeURIComponent(site)}/sitemaps",
+    "GET /sites/${encodeURIComponent(site)}",
+    "GET /sites/${encodeURIComponent(site)}/sitemaps${suffix}",
     "GET /sites/${encodeURIComponent(site)}/sitemaps/${encodeURIComponent(feedpath)}",
     "POST /sites/${encodeURIComponent(site)}/searchAnalytics/query",
     "POST https://searchconsole.googleapis.com/v1/urlInspection/index:inspect",

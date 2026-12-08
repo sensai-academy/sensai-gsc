@@ -72,7 +72,7 @@ export interface Sitemap {
   lastDownloaded?: string;
   warnings?: string;
   errors?: string;
-  contents?: { type?: string; submitted?: string }[];
+  contents?: { type?: string; submitted?: string; indexed?: string }[];
 }
 
 export interface ClientOptions {
@@ -80,6 +80,12 @@ export interface ClientOptions {
   fetchFn?: FetchFn;
   retries?: number;
   retryDelayMs?: number;
+}
+
+export class SearchConsoleApiError extends UserError {
+  constructor(readonly status: number, message: string) {
+    super(`Search Console API error ${status}: ${message}`);
+  }
 }
 
 function apiError(status: number, message: string): UserError {
@@ -94,10 +100,11 @@ function apiError(status: number, message: string): UserError {
     return new PropertyError(
       `no permission for this property (${message})`,
       "check the property name with `sensai-gsc check`, and that this account is added in Search Console (Settings -> Users and permissions)",
+      "Check that this account is added in Search Console (Settings -> Users and permissions)."
     );
   }
   if (status === 404) return new UserError(`not found (${message})`, "check the property name (e.g. sc-domain:example.com or https://example.com/)");
-  return new UserError(`Search Console API error ${status}: ${message}`);
+  return new SearchConsoleApiError(status, message);
 }
 
 export class GscClient {
@@ -141,9 +148,15 @@ export class GscClient {
     return r.siteEntry ?? [];
   }
 
+  /** sites.get */
+  async getSite(site: string): Promise<Site> {
+    return this.request<Site>("GET", `${API_BASE}/sites/${encodeURIComponent(site)}`);
+  }
+
   /** sitemaps.list */
-  async listSitemaps(site: string): Promise<Sitemap[]> {
-    const r = await this.request<{ sitemap?: Sitemap[] }>("GET", `${API_BASE}/sites/${encodeURIComponent(site)}/sitemaps`);
+  async listSitemaps(site: string, sitemapIndex?: string): Promise<Sitemap[]> {
+    const suffix = sitemapIndex === undefined ? "" : `?${new URLSearchParams({ sitemapIndex })}`;
+    const r = await this.request<{ sitemap?: Sitemap[] }>("GET", `${API_BASE}/sites/${encodeURIComponent(site)}/sitemaps${suffix}`);
     return r.sitemap ?? [];
   }
 
@@ -168,11 +181,11 @@ export class GscClient {
   }
 
   /** Stop at a short page; fail instead of silently publishing a partial export at the safety limit. */
-  async *queryPages(site: string, req: Omit<AnalyticsRequest, "rowLimit" | "startRow">, pageSize: number = MAX_ROW_LIMIT): AsyncGenerator<Row[]> {
+  async *queryPages(site: string, req: Omit<AnalyticsRequest, "rowLimit" | "startRow">, pageSize: number = MAX_ROW_LIMIT, first?: { rows: Row[] }): AsyncGenerator<Row[]> {
     if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_ROW_LIMIT) throw new UserError("invalid search analytics page size");
     let total = 0;
     for (let page = 0; page < MAX_EXPORT_PAGES; page++) {
-      const rows = await this.query(site, { ...req, rowLimit: pageSize, startRow: page * pageSize });
+      const rows = page === 0 && first ? first.rows : await this.query(site, { ...req, rowLimit: pageSize, startRow: page * pageSize });
       total += rows.length;
       if (rows.length > pageSize || total > MAX_EXPORT_ROWS) break;
       if (rows.length) yield rows;
@@ -181,9 +194,9 @@ export class GscClient {
     throw new UserError(`search analytics export exceeded its safety limit (${MAX_EXPORT_ROWS} rows or ${MAX_EXPORT_PAGES} pages)`, "retry with a shorter date range");
   }
 
-  async queryAll(site: string, req: Omit<AnalyticsRequest, "rowLimit" | "startRow">, pageSize?: number): Promise<Row[]> {
+  async queryAll(site: string, req: Omit<AnalyticsRequest, "rowLimit" | "startRow">, pageSize?: number, first?: { rows: Row[] }): Promise<Row[]> {
     const all: Row[] = [];
-    for await (const rows of this.queryPages(site, req, pageSize)) for (const r of rows) all.push(r);
+    for await (const rows of this.queryPages(site, req, pageSize, first)) for (const r of rows) all.push(r);
     return all;
   }
 }

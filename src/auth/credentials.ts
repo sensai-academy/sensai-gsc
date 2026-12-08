@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
 import { UserError } from "../errors.js";
 import { tokenPath as defaultTokenPath } from "../paths.js";
+import { SCOPE } from "../scope.js";
 import { refreshAccessToken } from "./oauth.js";
 import { getServiceAccountToken, loadServiceAccountKey, type FetchFn } from "./service-account.js";
 import { readToken } from "./token-store.js";
@@ -22,6 +24,21 @@ export interface ResolveOptions {
   fetchFn?: FetchFn;
   tokenPath?: string;
   now?: () => number;
+}
+
+/** Local configuration only: no Google request, paths, account email or credential contents. */
+export function authStatus(env: Env, file: string = defaultTokenPath(env)) {
+  const tokenFilePresent = existsSync(file);
+  const key = env.GOOGLE_APPLICATION_CREDENTIALS;
+  if (key) {
+    return { signedIn: existsSync(key), mode: "service_account", tokenFilePresent, scopes: [SCOPE], verified: false };
+  }
+  const stored = readToken(file);
+  return {
+    signedIn: Boolean(stored), mode: stored ? "oauth" : "none", tokenFilePresent,
+    scopes: typeof stored?.scope === "string" && stored.scope.split(/\s+/).includes(SCOPE) ? [SCOPE] : [],
+    verified: false,
+  };
 }
 
 /**

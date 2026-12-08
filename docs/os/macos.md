@@ -1,0 +1,34 @@
+# macOS: install and connect
+
+## Install and sign in
+
+1. Install a supported Node.js LTS (Node 18 minimum) from the [official Node.js download page](https://nodejs.org/en/download). Select the macOS `.pkg` for Apple Silicon (`arm64`) or Intel (`x64`) if using the installer. Reopen Terminal and run `node --version`, `npm --version`, and `npx --version`.
+2. In your working folder, run `npx @sensaiio/gsc auth login`. The app opens the Google consent page in your default browser. If that fails, use the displayed link on this Mac, or run `npx @sensaiio/gsc auth login --no-browser` and follow the [headless instructions](../../README.md#headless-and-server-use).
+3. Run `npx @sensaiio/gsc check` to check property access, then `npx @sensaiio/gsc export` to create the three CSVs and `data/gsc-meta.json` under your current directory. Add `--demo` to either command for an offline, synthetic run. CSVs are UTF-8 with LF line endings on every OS.
+4. Use `npx @sensaiio/gsc auth status` to verify access or `npx @sensaiio/gsc auth logout` to revoke and remove the saved login. OAuth uses `~/.config/sensai/gsc-token.json`. Never open or share it; deny agent filesystem tools read access to that folder while letting the MCP server use it.
+
+## Connect your client
+
+Run login as the same account that runs the client. The server uses stdio. Reload or fully quit and reopen the client after configuration.
+
+- [Claude Code](https://code.claude.com/docs/en/mcp): `claude mcp add --transport stdio gsc -- npx -y @sensaiio/gsc`. Check with `claude mcp get gsc`.
+- [Codex](https://developers.openai.com/codex/mcp): `codex mcp add gsc -- npx -y @sensaiio/gsc`. Check with `codex mcp list`. This adds `[mcp_servers.gsc]` to `~/.codex/config.toml`.
+- [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers): Settings → Developer → Edit Config (`~/Library/Application Support/Claude/claude_desktop_config.json`). [Cursor](https://cursor.com/docs/context/mcp): `.cursor/mcp.json` in the project or `~/.cursor/mcp.json`. Merge this entry into `mcpServers`:
+
+```json
+{"mcpServers":{"gsc":{"command":"npx","args":["-y","@sensaiio/gsc"]}}}
+```
+
+- [VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration): `.vscode/mcp.json`, or run **MCP: Open User Configuration**. Merge into `servers`:
+
+```json
+{"servers":{"gsc":{"type":"stdio","command":"npx","args":["-y","@sensaiio/gsc"]}}}
+```
+
+Use [the CLI reference](../../README.md#cli-reference) for JSON querying and inspection without an MCP client, or see the [read-only API coverage](../api-coverage.md).
+
+## Troubleshoot
+
+- **GUI client cannot find Node:** `command -v node` and `command -v npx` in Terminal show the paths. The app launched from Finder may not inherit your shell's `PATH`, especially with a Node version manager. Use the paths from a system-wide Node install, or give the client an `env.PATH` containing the directory with both `node` and `npx` as well as normal system directories.
+- **Loopback page doesn't open:** keep the login terminal open. Try `--no-browser` and paste the redirect only into that terminal. Use an approved corporate proxy/CA setup; do not disable TLS validation. For npm failures see [npm proxy configuration](https://docs.npmjs.com/cli/using-npm/config#https-proxy); Google endpoints must also be reachable from the server.
+- **Exports not in your project:** use the MCP result's `working_directory` to find them. Choose an `out` inside it; don't copy the files out to work around client sandboxing.

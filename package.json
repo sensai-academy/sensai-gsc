@@ -1,6 +1,6 @@
 {
   "name": "@sensaiio/gsc",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "mcpName": "io.github.sensai-academy/sensai-gsc",
   "description": "Read-only Google Search Console for AI agents: one-command login, MCP server and CSV export with provenance. By SensAI Academy.",
   "type": "module",
@@ -19,6 +19,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node scripts/run-tests.mjs",
+    "smoke:pack": "node scripts/smoke-pack.mjs",
     "prepublishOnly": "npm test"
   },
   "keywords": [

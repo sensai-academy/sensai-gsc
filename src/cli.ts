@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
+import { z } from "zod";
 import { resolveCredentials } from "./auth/credentials.js";
 import { resolveOAuthClient } from "./auth/client.js";
 import { loginHeadless, loginWithBrowser, refreshAccessToken, revokeToken } from "./auth/oauth.js";
@@ -11,9 +12,11 @@ import { loadDotEnv } from "./dotenv.js";
 import { describeError, UserError } from "./errors.js";
 import { customExportSchema, runCustomExport, runDemoExport, runExport, type ExportSummary } from "./export.js";
 import { GscClient } from "./gsc/api.js";
+import { analyticsRequest, pageFields, performancePage, relativeRange, sliceFields, validateSlice } from "./gsc/analytics.js";
 import { readMeta, metaPath } from "./meta.js";
 import { runMcp } from "./mcp.js";
 import { assertFullPath, resolveOutDir, tokenPath } from "./paths.js";
+import { httpUrl, inspectPropertyUrl, languageCodeField, selectProperty, usableSites } from "./property.js";
 import { VERSION } from "./version.js";
 import { windowsBrowserCommand } from "./windows.js";
 import path from "node:path";
@@ -30,6 +33,11 @@ Usage:
     Custom slice: [--name NAME] [--dimensions query,country] [--filter 'country equals pol' ...]
                   [--filter-list 'country pol,fra' ...] [--search-type TYPE] [--aggregation-type TYPE]
                   [--data-state STATE] [--start-date YYYY-MM-DD --end-date YYYY-MM-DD]
+  sensai-gsc properties [--property P | --include-unverified]     list properties or get one, as JSON
+  sensai-gsc query [--property P] [--row-limit N] [--start-row N] [--order-by METRIC[:asc|desc]]
+                   [--dimension-filter-groups JSON] [analytics slice flags above]  performance JSON
+  sensai-gsc sitemaps [--property P] [--sitemap-index URL | --feedpath URL]  list or get sitemaps as JSON
+  sensai-gsc inspect-url URL [--property P] [--language-code LANG]  indexed URL Inspection result as JSON
   sensai-gsc mcp                                                   start the MCP server (stdio)
   sensai-gsc --help | --version
 
@@ -88,6 +96,100 @@ function parseFilterList(raw: string) {
   if (!match) throw new UserError("--filter-list must be 'dimension value,value,...', e.g. 'country pol,fra'");
   const [, dimension, values] = match;
   return { dimension, expressions: values!.split(",").map((v) => v.trim()) };
+}
+
+const sliceOptions = {
+  dimensions: { type: "string" },
+  filter: { type: "string", multiple: true },
+  "filter-list": { type: "string", multiple: true },
+  "dimension-filter-groups": { type: "string" },
+  "search-type": { type: "string" },
+  "aggregation-type": { type: "string" },
+  "data-state": { type: "string" },
+  "start-date": { type: "string" },
+  "end-date": { type: "string" },
+} as const;
+
+function sliceArgs(values: Partial<Record<Exclude<keyof typeof sliceOptions, "filter" | "filter-list">, string>> & {
+  filter?: string[] | undefined; "filter-list"?: string[] | undefined;
+}) {
+  const filters = values.filter?.map(parseFilter);
+  const filterLists = values["filter-list"]?.map(parseFilterList);
+  let groups: unknown;
+  if (values["dimension-filter-groups"] !== undefined) {
+    if (filters || filterLists) throw new UserError("Use --dimension-filter-groups without --filter or --filter-list");
+    try { groups = JSON.parse(values["dimension-filter-groups"]); }
+    catch { throw new UserError("--dimension-filter-groups must be a JSON array of filter groups"); }
+  }
+  return {
+    dimensions: values.dimensions === "" ? [] : values.dimensions?.split(",").map((d) => d.trim()),
+    ...(groups !== undefined ? { dimensionFilterGroups: groups } : filterLists ? { dimensionFilterGroups: [{ filters, filterLists }] } : { filters }),
+    searchType: values["search-type"],
+    aggregationType: values["aggregation-type"],
+    dataState: values["data-state"],
+    startDate: values["start-date"],
+    endDate: values["end-date"],
+  };
+}
+
+function parseInput<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
+  const parsed = schema.safeParse(input);
+  if (parsed.success) return parsed.data;
+  throw new UserError(parsed.error.issues.map((i) => i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message).join("; "));
+}
+
+async function readCommand(command: string, rest: string[], env: Record<string, string | undefined>): Promise<number> {
+  const base = { property: { type: "string" } } as const;
+  const client = () => {
+    const creds = resolveCredentials({ env });
+    return new GscClient({ getAccessToken: () => creds.getAccessToken() });
+  };
+  const pick = async (g: GscClient, requested?: string) => requested || env.GSC_PROPERTY || selectProperty(await g.listSites()).siteUrl;
+  const print = (value: unknown) => log(JSON.stringify(value, null, 2));
+  if (command === "properties") {
+    const { values } = parseArgs({ args: rest, options: { ...base, "include-unverified": { type: "boolean" } } });
+    const g = client();
+    const all = async () => {
+      const sites = await g.listSites();
+      return { properties: values["include-unverified"] ? sites : usableSites(sites) };
+    };
+    print(values.property ? await g.getSite(values.property) : await all());
+  } else if (command === "sitemaps") {
+    const { values } = parseArgs({ args: rest, options: { ...base, "sitemap-index": { type: "string" }, feedpath: { type: "string" } } });
+    if (values.feedpath && values["sitemap-index"]) throw new UserError("Use --sitemap-index or --feedpath, not both");
+    const url = parseInput(httpUrl.optional(), values.feedpath ?? values["sitemap-index"]);
+    const g = client();
+    const property = await pick(g, values.property);
+    print(values.feedpath ? await g.getSitemap(property, url!) : { sitemaps: await g.listSitemaps(property, url) });
+  } else if (command === "inspect-url") {
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { ...base, "language-code": { type: "string" } } });
+    if (positionals.length !== 1) throw new UserError("Pass one full HTTP or HTTPS URL to inspect-url");
+    const url = parseInput(httpUrl, positionals[0]);
+    const language = parseInput(languageCodeField, values["language-code"]);
+    const g = client();
+    print(await inspectPropertyUrl(g, await pick(g, values.property), url, language));
+  } else {
+    const { values } = parseArgs({ args: rest, options: {
+      ...base, ...sliceOptions, days: { type: "string" }, "end-offset": { type: "string" },
+      "row-limit": { type: "string" }, "start-row": { type: "string" }, "order-by": { type: "string" },
+    } });
+    const number = (s?: string) => s === undefined ? undefined : s.trim() ? Number(s) : NaN;
+    const order = values["order-by"]?.split(":");
+    if (order && order.length > 2) throw new UserError("Use --order-by METRIC[:asc|desc]");
+    const args = parseInput(sliceFields.extend({ ...relativeRange, ...pageFields }).superRefine(validateSlice), {
+      ...sliceArgs(values), days: number(values.days), endOffset: number(values["end-offset"]),
+      rowLimit: number(values["row-limit"]), startRow: number(values["start-row"]),
+      orderBy: order ? { metric: order[0], direction: order[1] } : undefined,
+    });
+    const g = client();
+    const property = await pick(g, values.property);
+    const req = analyticsRequest(args, 28);
+    const page = await performancePage(g, property, req, args);
+    const startRow = args.startRow ?? 0;
+    print({ property, ...req, ...page, rowLimit: args.rowLimit, startRow,
+      nextStartRow: page.hasMore ? startRow + page.rows.length : null, ...(args.orderBy ? { orderBy: args.orderBy } : {}) });
+  }
+  return 0;
 }
 
 async function authCommand(sub: string | undefined, rest: string[], env: Record<string, string | undefined>): Promise<number> {
@@ -168,6 +270,7 @@ async function main(): Promise<number> {
     return -1; // keep running
   }
   if (command === "auth") return authCommand(rest[0], rest.slice(1), env);
+  if (["properties", "sitemaps", "inspect-url", "query"].includes(command)) return readCommand(command, rest, env);
 
   if (command === "check") {
     const { values } = parseArgs({ args: rest, options: { property: { type: "string" }, out: { type: "string", default: "data" }, demo: { type: "boolean" } }, strict: true });
@@ -186,30 +289,12 @@ async function main(): Promise<number> {
         demo: { type: "boolean" },
         "no-csv-guard": { type: "boolean" },
         name: { type: "string" },
-        dimensions: { type: "string" },
-        filter: { type: "string", multiple: true },
-        "filter-list": { type: "string", multiple: true },
-        "search-type": { type: "string" },
-        "aggregation-type": { type: "string" },
-        "data-state": { type: "string" },
-        "start-date": { type: "string" },
-        "end-date": { type: "string" },
+        ...sliceOptions,
       },
       strict: true,
     });
     const out = values.out as string;
-    const filters = values.filter?.map(parseFilter);
-    const filterLists = values["filter-list"]?.map(parseFilterList);
-    const slice = {
-      name: values.name,
-      dimensions: values.dimensions === "" ? [] : values.dimensions?.split(",").map((d) => d.trim()),
-      ...(filterLists ? { dimensionFilterGroups: [{ filters, filterLists }] } : { filters }),
-      searchType: values["search-type"],
-      aggregationType: values["aggregation-type"],
-      dataState: values["data-state"],
-      startDate: values["start-date"],
-      endDate: values["end-date"],
-    };
+    const slice = { name: values.name, ...sliceArgs(values) };
     const days = Number(values.days);
     const endOffset = Number(values["end-offset"]);
     const custom = Object.values(slice).some((value) => value !== undefined);

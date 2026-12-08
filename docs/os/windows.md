@@ -1,0 +1,40 @@
+# Windows: install and connect
+
+## Install and sign in
+
+1. Install a supported Node.js LTS (Node 18 minimum) using the [official Windows `.msi`](https://nodejs.org/en/download) for x64 or ARM64. Reopen PowerShell or Command Prompt and check `node --version`, `npm.cmd --version`, and `npx.cmd --version`.
+2. In your working folder, run `npx.cmd @sensaiio/gsc auth login`. The app opens Google consent in the default browser. If needed, use `npx.cmd @sensaiio/gsc auth login --no-browser` and follow the [headless instructions](../../README.md#headless-and-server-use).
+3. Run `npx.cmd @sensaiio/gsc check` and `npx.cmd @sensaiio/gsc export`. Use `--demo` on either command for an offline test. The export writes three CSVs and `data\gsc-meta.json` under your current directory. CSVs are UTF-8 with LF line endings, including on Windows.
+4. Use `npx.cmd @sensaiio/gsc auth status` to verify access or `npx.cmd @sensaiio/gsc auth logout` to revoke and remove the saved login. The login file is `%USERPROFILE%\.config\sensai\gsc-token.json` (`$env:USERPROFILE` in PowerShell). Never open or share it; deny agent filesystem tools read access to that folder while letting the MCP server use it.
+
+## Connect native Windows clients
+
+`npx` is a batch shim on Windows. The commands below use Microsoft's [`cmd /c`](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd) to start it for stdio clients rather than requiring PowerShell script execution. Run login as the same Windows account first.
+
+- [Claude Code](https://code.claude.com/docs/en/mcp): `claude mcp add --transport stdio gsc -- cmd /c npx -y @sensaiio/gsc`. Check with `claude mcp get gsc`.
+- [Codex](https://developers.openai.com/codex/mcp): `codex mcp add gsc -- cmd /c npx -y @sensaiio/gsc`. Check with `codex mcp list`. For manual configuration under `[mcp_servers.gsc]` in `%USERPROFILE%\.codex\config.toml`, set `command = "cmd"` and `args = ["/c", "npx", "-y", "@sensaiio/gsc"]`.
+- [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers): Settings → Developer → Edit Config (`%APPDATA%\Claude\claude_desktop_config.json`). [Cursor](https://cursor.com/docs/context/mcp): `.cursor/mcp.json` in the project or `%USERPROFILE%\.cursor\mcp.json`. Merge this entry into `mcpServers`:
+
+```json
+{"mcpServers":{"gsc":{"command":"cmd","args":["/c","npx","-y","@sensaiio/gsc"]}}}
+```
+
+- [VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration): `.vscode/mcp.json`, or run **MCP: Open User Configuration**. Merge into `servers`:
+
+```json
+{"servers":{"gsc":{"type":"stdio","command":"cmd","args":["/c","npx","-y","@sensaiio/gsc"]}}}
+```
+
+Reload or fully quit and restart the client. Use [the CLI reference](../../README.md#cli-reference) for JSON querying and inspection without an MCP client, or see the [read-only API coverage](../api-coverage.md).
+
+## Troubleshoot
+
+- **Command not found:** run `where.exe node` and `where.exe npx` in the same Windows account. Add the Node install directory to `Path` (System Properties → Environment Variables) if needed and restart the client. If the client cannot find `cmd`, use its absolute location; double backslashes in JSON.
+- **PowerShell says script execution is disabled:** use `npx.cmd` rather than `npx`. Use the `cmd` wrapper in MCP configuration. Do not weaken the machine's execution policy.
+- **Corporate proxy or TLS errors:** use your organization's proxy and trusted CA rather than disabling TLS validation. See [npm proxy configuration](https://docs.npmjs.com/cli/using-npm/config#https-proxy); Google endpoints must also be reachable.
+- **Permissions warning on a service-account key:** the package does not check Windows ACLs. Use Windows file Properties → Security or [`icacls`](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/icacls) to ensure only the intended account can read the key; keep it outside your project.
+- **Wrong export folder:** check `working_directory` in the MCP result. To use an absolute path for MCP `out`, it must stay in that directory. Use JSON-escaped backslashes or forward slashes; do not copy exported files out to work around client sandboxing.
+
+## WSL
+
+If the client runs inside [WSL](https://learn.microsoft.com/en-us/windows/wsl/install), follow the [Linux setup](linux.md), install Node **inside** the distro, and use the Linux `npx` configuration (not `cmd`). Its saved login is in the Linux home, not `%USERPROFILE%`. If the distro cannot start a browser or Windows cannot reach the WSL loopback redirect, use `--no-browser`, open the printed link in Windows, and paste the full redirect URL into the WSL terminal. For a native Windows client, prefer the native setup above. In a VS Code WSL window, configure the remote server in the distro when it is meant to run there.

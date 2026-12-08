@@ -7,9 +7,10 @@ import path from "node:path";
 import { tmp, writeServiceAccountKey } from "./helpers.mjs";
 
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
-const run = (cwd, argv, { flags = [], env = {} } = {}) => spawnSync(process.execPath, [...flags, cli, "export", ...argv], {
-  cwd, encoding: "utf8", env: { ...process.env, GOOGLE_APPLICATION_CREDENTIALS: "", ...env },
+const runCli = (cwd, argv, { flags = [], env = {} } = {}) => spawnSync(process.execPath, [...flags, cli, ...argv], {
+  cwd, encoding: "utf8", env: { ...process.env, GOOGLE_APPLICATION_CREDENTIALS: "", GSC_PROPERTY: "", ...env },
 });
+const run = (cwd, argv, opts) => runCli(cwd, ["export", ...argv], opts);
 
 test("CLI: custom flags and repeatable filters send the exact requested slice", () => {
   const cwd = tmp();
@@ -49,6 +50,65 @@ test("CLI: custom flags and repeatable filters send the exact requested slice", 
   assert.equal(readFileSync(path.join(cwd, "data/my-slice.csv"), "utf8"), "query,country,clicks,impressions,ctr,position\nred boots,pol,20,100,0.2,4\n");
 });
 
+test("CLI: JSON commands cover every documented read endpoint and pass unused fields through", () => {
+  const cwd = tmp();
+  const { file } = writeServiceAccountKey(tmp());
+  const mock = path.join(cwd, "mock-fetch.cjs");
+  writeFileSync(mock, `
+    const assert = require("node:assert/strict");
+    const reply = (body) => new Response(JSON.stringify(body));
+    global.fetch = async (target, init) => {
+      const url = new URL(target);
+      if (url.hostname === "oauth2.googleapis.com") return reply({ access_token: "mock", expires_in: 3600 });
+      const site = "sc-domain:example.com";
+      if (url.pathname === "/v1/urlInspection/index:inspect") {
+        assert.equal(init.method, "POST");
+        assert.deepEqual(JSON.parse(init.body), { inspectionUrl: "https://example.com/", siteUrl: site, languageCode: "pl-PL" });
+        return reply({ inspectionResult: { richResultsResult: { verdict: "PASS" }, mobileUsabilityResult: { verdict: "NEUTRAL" } } });
+      }
+      const base = "/webmasters/v3/sites";
+      const exact = base + "/" + encodeURIComponent(site);
+      const permissionLevel = "siteFullUser";
+      if (url.pathname === base) return reply({ siteEntry: [{ siteUrl: site, permissionLevel }, { siteUrl: "https://example.net/", permissionLevel: "siteUnverifiedUser" }] });
+      if (url.pathname === exact) return reply({ siteUrl: site, permissionLevel });
+      const sitemap = { contents: [{ indexed: "42", submitted: "45", type: "web" }], isSitemapsIndex: true };
+      if (url.pathname === exact + "/sitemaps") {
+        assert.equal(url.searchParams.get("sitemapIndex"), "https://example.com/index.xml?x=1&y=2");
+        return reply({ sitemap: [sitemap] });
+      }
+      if (url.pathname === exact + "/sitemaps/" + encodeURIComponent("https://example.com/index.xml")) return reply(sitemap);
+      assert.equal(url.pathname, exact + "/searchAnalytics/query");
+      assert.equal(init.method, "POST");
+      const request = JSON.parse(init.body);
+      assert.deepEqual(request.dimensions, ["date"]);
+      assert.deepEqual(request.dimensionFilterGroups, [{ groupType: "and", filterLists: [{ dimension: "country", expressions: ["pol", "fra"] }] }]);
+      assert.equal(request.rowLimit, request.startRow === 1 ? 2 : 1);
+      const rows = request.startRow === 1 ? [{ keys: ["2024-12-01"], clicks: 4, ctr: 0.2 }, { keys: ["2024-12-02"], clicks: 6 }] : [{ keys: ["2024-12-03"], clicks: 8 }];
+      return reply({ rows, responseAggregationType: "byProperty", metadata: { first_incomplete_date: "2024-12-02" } });
+    };
+  `);
+  const json = (...args) => {
+    const result = runCli(cwd, args, { flags: ["--require", mock], env: { GOOGLE_APPLICATION_CREDENTIALS: file } });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const property = "sc-domain:example.com", withProperty = ["--property", property];
+  assert.deepEqual(json("properties", ...withProperty), { siteUrl: property, permissionLevel: "siteFullUser" });
+  assert.equal(json("properties").properties.length, 1);
+  assert.equal(json("properties", "--include-unverified").properties.length, 2);
+  assert.equal(json("sitemaps", ...withProperty, "--sitemap-index", "https://example.com/index.xml?x=1&y=2").sitemaps[0].isSitemapsIndex, true);
+  assert.equal(json("sitemaps", ...withProperty, "--feedpath", "https://example.com/index.xml").contents[0].indexed, "42");
+  assert.equal(json("inspect-url", "https://example.com/", ...withProperty, "--language-code", "pl-PL").inspectionResult.richResultsResult.verdict, "PASS");
+  const query = json("query", ...withProperty, "--dimensions", "date", "--data-state", "all", "--row-limit", "2", "--start-row", "1",
+    "--dimension-filter-groups", '[{"filterLists":[{"dimension":"country","expressions":["pol","fra"]}]}]');
+  assert.equal(query.rows[0].ctr, 0.2);
+  assert.equal(Object.hasOwn(query.rows[1], "ctr"), false);
+  assert.equal(query.metadata.first_incomplete_date, "2024-12-02");
+  assert.equal(query.responseAggregationType, "byProperty");
+  assert.equal(query.nextStartRow, 3);
+  assert.deepEqual(readdirSync(cwd), ["mock-fetch.cjs"], "read commands write no data files");
+});
+
 test("CLI: bad filters, dates, names and paths fail before auth; demo stays compatible", () => {
   const cwd = tmp();
   for (const [argv, error] of [
@@ -56,7 +116,7 @@ test("CLI: bad filters, dates, names and paths fail before auth; demo stays comp
     [["--start-date", "2024-12-01"], /startDate and endDate must be provided together/],
     [["--start-date", "2024-12-01", "--end-date", "9999-12-31"], /must not be in the future \(Pacific Time\)/],
     [["--name", "../escape"], /name:/],
-    [["--name", "slice", "--out", path.resolve(cwd, "abs")], /out must be a relative folder/],
+    [["--name", "slice", "--out", path.resolve(cwd, "../escape")], /inside the working directory/],
     [["--demo", "--name", "slice"], /--demo cannot be combined/],
   ]) {
     const result = run(cwd, argv);
