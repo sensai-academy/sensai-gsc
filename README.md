@@ -41,7 +41,9 @@ npx @sensaiio/gsc check
 npx @sensaiio/gsc export
 ```
 
-`npx` fetches the package if needed. You can also install it with `npm install -g @sensaiio/gsc` and then run `sensai-gsc` directly. `auth login` opens Google consent using the bundled SensAI Desktop OAuth client; you do not need to create your own Google Cloud project for this login. The consent screen asks only for read-only Search Console access.
+`npx` fetches the package if needed. You can also install it with `npm install -g @sensaiio/gsc` and then run `sensai-gsc` directly.
+
+The Google consent screen asks only for read-only Search Console access. Revoke access with `auth logout` or in [Google Account permissions](https://myaccount.google.com/permissions). The bundled client works by default; to use your own Google Desktop OAuth client, pass `--client-secret <absolute-path>` to `auth login`.
 
 `check` lists readable properties and skips unverified ones. It confirms the selected property and writes `data/gsc-meta.json` if you have one readable property or select one explicitly. If there are several and none is selected, `check` exits successfully, prints a runnable example and a `.env` alternative, and leaves metadata untouched. An explicitly selected property that isn't readable fails.
 
