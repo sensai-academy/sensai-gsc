@@ -27,6 +27,8 @@
 
 Reload or fully quit and restart the client. Use [the CLI reference](../../README.md#cli-reference) for JSON querying and inspection without an MCP client, or see the [read-only API coverage](../api-coverage.md).
 
+To persist an MCP property default, place `gsc-default-property.json` in `%USERPROFILE%\.config\sensai` (or your `SENSAI_GSC_CONFIG_DIR` override) for a native Windows server. A WSL server uses its Linux home. See [default precedence](../../README.md#auth_status). Pass the path returned by the server directly to [`analyze_export`](../../README.md#analyze_export), including when it uses Windows separators.
+
 ## Troubleshoot
 
 - **Command not found:** run `where.exe node` and `where.exe npx` in the same Windows account. Add the Node install directory to `Path` (System Properties → Environment Variables) if needed and restart the client. If the client cannot find `cmd`, use its absolute location; double backslashes in JSON.

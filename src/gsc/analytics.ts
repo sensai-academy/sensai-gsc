@@ -71,7 +71,7 @@ const pacificDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit",
 });
 
-function pacificDay(now: Date): string {
+export function pacificDay(now: Date = new Date()): string {
   const { year, month, day } = Object.fromEntries(pacificDate.formatToParts(now).map(({ type, value }) => [type, value]));
   return `${year}-${month}-${day}`;
 }
@@ -138,27 +138,31 @@ export function validateSlice(a: SliceInput, ctx: z.RefinementCtx): void {
   }
 }
 
-/** Range ends endOffset days before today's UTC date and covers days days inclusive (legacy defaults). */
-export function computeRange(days: number, endOffset: number, now: Date = new Date()): { startDate: string; endDate: string } {
+/** Keep the legacy UTC anchor for finalized data with a nonzero offset. */
+export function computeRange(days: number, endOffset: number, now: Date = new Date(), usePacific = false): { startDate: string; endDate: string } {
   if (!Number.isInteger(days) || days < 1 || days > 500) throw new UserError(`--days must be a whole number from 1 to 500 (got ${days})`);
   if (!Number.isInteger(endOffset) || endOffset < 0 || endOffset > 30) throw new UserError(`--end-offset must be a whole number from 0 to 30 (got ${endOffset})`);
   const day = 86_400_000;
-  const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - endOffset * day;
+  const anchor = usePacific || endOffset === 0 ? pacificDay(now) : now.toISOString().slice(0, 10);
+  const end = Date.parse(anchor) - endOffset * day;
   const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
   return { startDate: isoDay(end - (days - 1) * day), endDate: isoDay(end) };
 }
 
 /** Cutoff is a Pacific calendar date, not three 24-hour periods in local time. */
 export function finalDataWarning(endDate: string, dataState: string, now: Date = new Date()): string | undefined {
-  const cutoff = computeRange(1, 3, new Date(pacificDay(now))).endDate;
+  const cutoff = computeRange(1, 3, now, true).endDate;
   if (dataState === "final" && endDate > cutoff) {
     return `endDate ${endDate} is less than 3 days old in Pacific Time; even with dataState final, recent dates may be missing or incomplete. For typically final data, use days with the default endOffset or end on ${cutoff} or earlier.`;
   }
   return undefined;
 }
 
-export function analyticsRequest(a: SliceInput & { days?: number | undefined; endOffset?: number | undefined }, defaultDays: number, now?: Date) {
-  const range = a.startDate && a.endDate ? { startDate: a.startDate, endDate: a.endDate } : computeRange(a.days ?? defaultDays, a.endOffset ?? 3, now);
+export function analyticsRequest(a: SliceInput & { days?: number | undefined; endOffset?: number | undefined }, defaultDays: number, now: Date = new Date()) {
+  const fresh = a.dataState === "all" || a.dataState === "hourly_all";
+  // Use Pacific calendar arithmetic for explicitly requested fresh data; retain the finalized course defaults.
+  const range = a.startDate && a.endDate ? { startDate: a.startDate, endDate: a.endDate } :
+    computeRange(a.days ?? defaultDays, a.endOffset ?? 3, now, fresh);
   const dimensionFilterGroups: NonNullable<AnalyticsRequest["dimensionFilterGroups"]> = a.dimensionFilterGroups ??
     (a.filters?.length ? [{ groupType: "and", filters: a.filters }] : []);
   return {

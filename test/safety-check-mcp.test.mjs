@@ -7,7 +7,7 @@ import { runSafetyChecks } from "../dist/safety.js";
 import { windowsGit, windowsBrowserCommand } from "../dist/windows.js";
 import { runCheck } from "../dist/check.js";
 import { createServer, resolveOutDir } from "../dist/mcp.js";
-import { finalDataWarning } from "../dist/gsc/analytics.js";
+import { analyticsRequest, computeRange, finalDataWarning, pacificDay } from "../dist/gsc/analytics.js";
 import { readMeta } from "../dist/meta.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -209,14 +209,14 @@ const assertNotice = (r) => {
   assert.ok(textOf(r).includes(r.structuredContent.notice));
 };
 
-test("MCP: eight tools, only local CSV export is annotated as a write", async () => {
+test("MCP: nine tools, only local CSV export is annotated as a write", async () => {
   const { file } = writeServiceAccountKey(tmp("gsc-key-"));
   const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file }, tmp(), sitesFetch([]));
   const { tools } = await c.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), ["auth_status", "export_performance", "get_property", "get_sitemap", "inspect_url", "list_properties", "list_sitemaps", "query_performance"]);
+  assert.deepEqual(tools.map((t) => t.name).sort(), ["analyze_export", "auth_status", "export_performance", "get_property", "get_sitemap", "inspect_url", "list_properties", "list_sitemaps", "query_performance"]);
   assert.match(tools.find((t) => t.name === "export_performance").description, /^Create\/save CSV files/);
   const instructions = c.getInstructions();
-  for (const phrase of [/list_properties first only if the property is unknown/, /query_performance for small answers.*export_performance/, /both startDate and endDate/, /Never read or print.*under ~\/\.config/, /working directory/, /untrusted data/]) assert.match(instructions, phrase);
+  for (const phrase of [/only readable property is selected automatically/, /query_performance for small answers.*export_performance/, /TRUNCATED.*preview/, /analyze_export/, /both startDate and endDate/, /Pacific reporting date at initialization: \d{4}-\d{2}-\d{2}/, /Never read or print.*under ~\/\.config/, /working directory/, /untrusted data/]) assert.match(instructions, phrase);
   for (const t of tools) {
     assert.equal(t.annotations.readOnlyHint, t.name !== "export_performance", t.name);
     assert.equal(t.annotations.destructiveHint, false, t.name);
@@ -294,6 +294,30 @@ test("MCP: explicit dates are validated before any Google request", async () => 
   const bodies = f.calls.filter((x) => x.url.endsWith("/query")).map((x) => JSON.parse(x.body));
   assert.equal(bodies.length, 2);
   for (const b of bodies) assert.deepEqual([b.startDate, b.endDate], ["2024-02-29", "2024-02-29"]);
+});
+
+test("reporting dates at midnight follow Pacific DST for fresh data while course defaults stay fixed", () => {
+  for (const [before, after, prior, today] of [
+    ["2026-12-09T07:59:59Z", "2026-12-09T08:00:00Z", "2026-12-08", "2026-12-09"],
+    ["2026-07-12T06:59:59Z", "2026-07-12T07:00:00Z", "2026-07-11", "2026-07-12"],
+  ]) {
+    for (const [clock, expected] of [[before, prior], [after, today]]) {
+      const instant = new Date(clock);
+      assert.equal(pacificDay(instant), expected);
+      assert.deepEqual(computeRange(1, 0, instant), { startDate: expected, endDate: expected });
+      for (const dataState of ["all", "hourly_all"]) {
+        const req = analyticsRequest({ days: 1, endOffset: 0, dataState }, 28, instant);
+        assert.deepEqual([req.startDate, req.endDate], [expected, expected]);
+        const yesterday = new Date(Date.parse(expected) - 86_400_000).toISOString().slice(0, 10);
+        assert.equal(analyticsRequest({ days: 2, endOffset: 1, dataState }, 28, instant).endDate, yesterday);
+      }
+    }
+    for (const days of [28, 90]) {
+      assert.deepEqual(analyticsRequest({}, days, new Date(before)), analyticsRequest({}, days, new Date(after)));
+      const expected = new Date(Date.parse(today) - 3 * 86_400_000).toISOString().slice(0, 10);
+      assert.equal(analyticsRequest({}, days, new Date(before)).endDate, expected);
+    }
+  }
 });
 
 test("MCP: recent end dates warn in text and structured results without changing dataState", async () => {
@@ -540,7 +564,54 @@ test("MCP: capped pages count UTF-8 bytes and resume at the first unsent row", a
   assert.ok(sent > 0 && sent < rows.length);
   assert.equal(r.structuredContent.truncated, true);
   assert.equal(r.structuredContent.nextStartRow, sent);
+  assert.equal(r.structuredContent.rows_omitted, rows.length - sent);
+  assert.match(r.structuredContent.next_step, /same property, dates, dimensions.*analyze_export/);
+  assert.match(textOf(r), /^TRUNCATED PREVIEW: \d+ row\(s\) omitted/);
   assert.equal((await run(sent)).structuredContent.rows[0][0], rows[sent].keys[0]);
+});
+
+test("MCP: the truncated-page suggested export can be called verbatim and locks the resolved slice", async () => {
+  const rows = Array.from({ length: 70 }, (_, i) => ({ keys: [`a-${i}`, `/shop/${"ż".repeat(55)}-${i}`], ...metrics }));
+  const { c, f } = await analyticsClient(({ body }) => {
+    const { dimensions, startRow, rowLimit } = JSON.parse(body);
+    return json({ rows: dimensions ? rows.slice(startRow, (startRow ?? 0) + rowLimit) : [metrics] });
+  }, { SENSAI_GSC_MAX_RESPONSE_BYTES: "5000" });
+  const args = { property, ...range, dimensions: ["query", "page"], searchType: "image", aggregationType: "byPage", dataState: "all",
+    filters: [{ dimension: "page", operator: "contains", expression: "/shop/" }], orderBy: { metric: "impressions" }, startRow: 2, rowLimit: 60 };
+  const r = await c.callTool({ name: "query_performance", arguments: args });
+  const s = r.structuredContent;
+  assert.equal(s.truncated, true, textOf(r));
+  const { name, arguments: exported } = s.suggested_export;
+  assert.equal(name, "export_performance");
+  assert.equal(exported.startRow, undefined);
+  assert.equal(exported.orderBy, undefined);
+  assert.equal(exported.rowLimit, undefined);
+  assert.deepEqual(exported.dimensionFilterGroups, s.dimensionFilterGroups);
+  const written = await c.callTool(s.suggested_export);
+  assert.equal(written.isError, undefined, textOf(written));
+  const last = queryBodies(f).at(-1);
+  for (const [key, val] of Object.entries(range)) assert.equal(last[key], val);
+  assert.deepEqual(last.dimensions, args.dimensions);
+  assert.deepEqual(last.dimensionFilterGroups, s.dimensionFilterGroups);
+  assert.equal(last.type, args.searchType);
+  assert.equal(last.dataState, args.dataState);
+  assert.equal(last.aggregationType, args.aggregationType);
+  assert.equal(Object.values(written.structuredContent.files)[0].rows, rows.length);
+});
+
+test("MCP: even a cap below one row returns unmistakable truncation with the omitted count", async () => {
+  const big = "ż".repeat(4096);
+  const { c } = await analyticsClient(({ body }) => json({ rows: JSON.parse(body).dimensions ? [{ keys: [big], ...metrics }] : [metrics] }),
+    { SENSAI_GSC_MAX_RESPONSE_BYTES: "1024" });
+  const r = await c.callTool({ name: "query_performance", arguments: { property, ...range, filters: [{ dimension: "query", expression: big }] } });
+  assert.equal(r.isError, undefined, textOf(r));
+  assert.ok(Buffer.byteLength(JSON.stringify(r)) <= 1024);
+  assert.match(textOf(r), /^TRUNCATED PREVIEW: all 1 row/);
+  assert.equal(r.structuredContent.truncated, true);
+  assert.equal(r.structuredContent.rows_omitted, 1);
+  assert.deepEqual(r.structuredContent.rows, []);
+  assert.equal(r.structuredContent.nextStartRow, null);
+  assert.match(r.structuredContent.next_step, /same property, dates, dimensions.*analyze_export/);
 });
 
 test("MCP: invalid slices produce helpful errors before contacting Google", async () => {
@@ -734,6 +805,57 @@ test("MCP: auth_status reports local mode and scope without a Google call or sec
   writeFileSync(key, "SECRET key data is never read for status");
   assert.deepEqual(await get({ GOOGLE_APPLICATION_CREDENTIALS: key }), { mode: "service_account", signedIn: true, tokenFilePresent: true, scopes: [scope], verified: false });
   assert.equal(f.calls.length, 0);
+});
+
+test("MCP: configured property defaults are local, explicit property wins and no default is written", async () => {
+  const cwd = tmp(), dir = tmp();
+  const remember = path.join(dir, "gsc-default-property.json");
+  const saved = '{"property":"sc-domain:b.com"}\n';
+  writeFileSync(remember, saved);
+  const { file } = writeServiceAccountKey(tmp());
+  const f = sitesFetch([
+    { siteUrl: property, permissionLevel: "siteRestrictedUser" },
+    { siteUrl: "sc-domain:b.com", permissionLevel: "siteOwner" },
+  ]);
+  const env = { GOOGLE_APPLICATION_CREDENTIALS: file, SENSAI_GSC_CONFIG_DIR: dir };
+  for (const [override, expected] of [[{}, { property: "sc-domain:b.com", source: "remembered" }],
+    [{ GSC_PROPERTY: property }, { property, source: "GSC_PROPERTY" }]]) {
+    const c = await connect({ ...env, ...override }, cwd, f);
+    assert.match(c.getInstructions(), /default property is configured.*skip list_properties/);
+    const before = f.calls.length;
+    const status = await c.callTool({ name: "auth_status", arguments: { discoverProperty: true } });
+    assert.deepEqual(status.structuredContent.defaultProperty, expected);
+    assert.equal(f.calls.length, before);
+    assert.match(textOf(status), /Default property: .*skip list_properties/);
+    const query = await c.callTool({ name: "query_performance", arguments: range });
+    assert.equal(query.structuredContent.property, expected.property);
+    const written = await c.callTool({ name: "export_performance", arguments: { ...range, name: "default-property" } });
+    assert.equal(written.structuredContent.property, expected.property);
+    const explicit = await c.callTool({ name: "query_performance", arguments: { ...range, property: "sc-domain:explicit.com" } });
+    assert.equal(explicit.structuredContent.property, "sc-domain:explicit.com");
+  }
+  assert.equal(readFileSync(remember, "utf8"), saved);
+  assert.deepEqual(readdirSync(dir), ["gsc-default-property.json"]);
+});
+
+test("MCP: auth_status can discover the sole readable property without calling list_properties", async () => {
+  const { file } = writeServiceAccountKey(tmp());
+  const sites = [{ siteUrl: property, permissionLevel: "siteRestrictedUser" }, { siteUrl: "sc-domain:hidden.com", permissionLevel: "siteUnverifiedUser" }];
+  for (const [entries, expected] of [[sites, { property, source: "only_readable" }],
+    [[...sites, { siteUrl: "sc-domain:multi.com", permissionLevel: "siteOwner" }], undefined]]) {
+    const f = sitesFetch(entries);
+    const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file, SENSAI_GSC_CONFIG_DIR: tmp() }, tmp(), f);
+    const status = (discoverProperty) => c.callTool({ name: "auth_status", arguments: { discoverProperty } });
+    assert.equal((await status(false)).structuredContent.defaultProperty, undefined);
+    assert.equal(f.calls.length, 0);
+    const live = await status(true);
+    assert.equal(live.structuredContent.propertyDiscovery, true);
+    assert.deepEqual(live.structuredContent.defaultProperty, expected);
+    assert.equal(f.calls.filter((call) => call.url.endsWith("/sites")).length, 1);
+    const before = f.calls.length;
+    assert.deepEqual((await status(false)).structuredContent.defaultProperty, expected);
+    assert.equal(f.calls.length, before, "cached status is still local");
+  }
 });
 
 test("MCP: out-of-property inspection suggests a readable match before URL Inspection", async () => {

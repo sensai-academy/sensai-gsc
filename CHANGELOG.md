@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 - Unreleased
+
+- Add the read-only MCP tool `analyze_export` for filtering, grouping, aggregate metrics, distinct counts, ranking, and comparing two exported periods without a shell or Google calls.
+- Label capped MCP query pages as truncated previews, count omitted rows and suggest the equivalent `export_performance` call.
+- Explain MCP property defaults during initialization; report configured and sole readable defaults in `auth_status`. Support an optional operator-managed default in the existing config directory.
+- Anchor fresh relative ranges and `endOffset: 0` to Pacific reporting dates. Course command names, flags, CSVs, metadata fields and finalized defaults are unchanged.
+
 ## 0.3.0 - 2026-12-08
 
 - Fix hourly analytics totals and reject `date` + `hour`; improve invalid-date, empty-data, property-selection, and out-of-property inspection guidance.

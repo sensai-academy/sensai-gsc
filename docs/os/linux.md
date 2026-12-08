@@ -27,6 +27,8 @@ Run login as the same user and on the same host as the MCP server. In a remote w
 
 Reload or fully quit and restart the client. Use [the CLI reference](../../README.md#cli-reference) for JSON querying and inspection without an MCP client, or see the [read-only API coverage](../api-coverage.md).
 
+To persist an MCP property default, place `gsc-default-property.json` in `~/.config/sensai` (or your `SENSAI_GSC_CONFIG_DIR` override). See [default precedence](../../README.md#auth_status). Use [`analyze_export`](../../README.md#analyze_export) in MCP-only clients instead of copying CSVs elsewhere.
+
 ## Troubleshoot
 
 - **MCP cannot find Node:** `command -v node` and `command -v npx` in the target shell show where they are. Add the directory containing both to the client's launch `PATH`, or install Node in a path visible to the client. Some clients do not source interactive shell startup files.
