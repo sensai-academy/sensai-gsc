@@ -73,7 +73,17 @@ export async function runCheck(o: CheckOptions): Promise<number> {
       for (const s of sites) o.log(`    ${s.siteUrl}  (${s.permissionLevel})`);
       o.log("");
     }
-    const chosen = selectProperty(sites, o.property || o.env.GSC_PROPERTY);
+    const preferred = o.property || o.env.GSC_PROPERTY;
+    const example = sites[0];
+    if (!preferred && sites.length > 1 && example) {
+      const name = example.siteUrl;
+      const arg = /^[a-z0-9._:/-]+$/i.test(name) ? name : `'${name.replaceAll("'", "'\\''")}'`;
+      o.log("  INFO  several properties: choose one for export");
+      o.log(`        Next: sensai-gsc check --property ${arg}`);
+      o.log(`        Or set GSC_PROPERTY=${name} in .env`);
+      return failed;
+    }
+    const chosen = selectProperty(sites, preferred);
     if (chosen.permissionLevel !== "siteRestrictedUser") {
       warn(`permission is ${chosen.permissionLevel} - Restricted is enough for read-only use`);
     }
@@ -88,7 +98,8 @@ export async function runCheck(o: CheckOptions): Promise<number> {
       demo_notice: undefined,
     });
     ok(`wrote ${path.join(o.outDir, "gsc-meta.json")}`);
-    o.log(`\nAll good. Property: ${chosen.siteUrl}`);
+    if (sites.length > 1) ok(`property is readable: ${chosen.siteUrl}`);
+    else o.log(`\nAll good. Property: ${chosen.siteUrl}`);
   } catch (e) {
     const d = describeError(e);
     fail(d.message, d.fix);
