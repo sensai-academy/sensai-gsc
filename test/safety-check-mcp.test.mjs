@@ -10,7 +10,7 @@ import { createServer, resolveOutDir } from "../dist/mcp.js";
 import { readMeta } from "../dist/meta.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { json, mockFetch, tmp, writeServiceAccountKey } from "./helpers.mjs";
+import { exportMetaKeys, json, mockFetch, tmp, writeServiceAccountKey } from "./helpers.mjs";
 
 const git = (cwd, ...a) => execFileSync("git", a, { cwd, stdio: "pipe" }).toString();
 function repo() {
@@ -243,6 +243,75 @@ test("MCP: list_properties, query_performance (states property + period), list_s
   assert.equal(bad.isError, true);
 });
 
+test("MCP: explicit dates are validated before any Google request", async () => {
+  const { file } = writeServiceAccountKey(tmp("gsc-key-"));
+  const f = sitesFetch([{ siteUrl: "sc-domain:a.com", permissionLevel: "siteOwner" }]);
+  const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file }, tmp(), f);
+  const query = (args) => c.callTool({ name: "query_performance", arguments: args });
+  for (const [args, message] of [
+    [{ startDate: "2024-02-29" }, /startDate and endDate must be provided together/],
+    [{ endDate: "2024-02-29" }, /startDate and endDate must be provided together/],
+    [{ startDate: "2025-02-29", endDate: "2025-03-01" }, /must be a real calendar date/i],
+    [{ startDate: "2024-11-01", endDate: "2024-11-31" }, /must be a real calendar date/i],
+    [{ startDate: "0000-01-01", endDate: "2024-02-29" }, /must be a real calendar date/i],
+    [{ startDate: "2024-03-01", endDate: "2024-02-29" }, /startDate must be on or before endDate/],
+    [{ startDate: "2024-02-29", endDate: "9999-12-31" }, /must not be in the future/],
+  ]) {
+    for (const name of ["query_performance", "export_performance"]) {
+      const r = await c.callTool({ name, arguments: args });
+      assert.equal(r.isError, true);
+      assert.match(textOf(r), message);
+    }
+  }
+  assert.equal(f.calls.length, 0);
+  const r = await query({ startDate: "2024-02-29", endDate: "2024-02-29" });
+  assert.notEqual(r.isError, true);
+  assert.match(textOf(r), /period: 2024-02-29 to 2024-02-29/);
+  const bodies = f.calls.filter((x) => x.url.endsWith("/query")).map((x) => JSON.parse(x.body));
+  assert.equal(bodies.length, 2);
+  for (const b of bodies) assert.deepEqual([b.startDate, b.endDate], ["2024-02-29", "2024-02-29"]);
+});
+
+test("MCP: Discover and Google News leave missing metrics blank, not zero", async () => {
+  const { file } = writeServiceAccountKey(tmp("gsc-key-"));
+  const f = mockFetch((req) => {
+    if (req.url.endsWith("/token")) return json({ access_token: "AT", expires_in: 3600 });
+    if (req.url.endsWith("/sites")) return json({ siteEntry: [
+      { siteUrl: "sc-domain:a.com", permissionLevel: "siteRestrictedUser" },
+      { siteUrl: "sc-domain:b.com", permissionLevel: "siteOwner" },
+    ] });
+    assert.ok(req.url.endsWith("/searchAnalytics/query"));
+    const b = JSON.parse(req.body);
+    const metrics = b.type === "discover" ? { clicks: 0, impressions: 8, ctr: 0 } : {};
+    return json({ rows: [b.dimensions ? { keys: ["2024-02-29"], ...metrics } : metrics] });
+  });
+  const cwd = tmp();
+  const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file }, cwd, f);
+  for (const [searchType, property, permission, cells, totals, totalsText] of [
+    ["discover", "sc-domain:a.com", "siteRestrictedUser", [0, 8, 0, ""], { clicks: 0, impressions: 8, ctr: 0, position: null }, "clicks 0, impressions 8"],
+    ["googleNews", "sc-domain:b.com", "siteOwner", ["", "", "", ""], { clicks: null, impressions: null, ctr: null, position: null }, "clicks null, impressions null"],
+  ]) {
+    const args = { property, dimensions: ["date"], searchType };
+    const r = await c.callTool({ name: "query_performance", arguments: args });
+    assert.notEqual(r.isError, true);
+    assert.ok(textOf(r).includes(`| 2024-02-29 | ${cells.join(" | ")} |`));
+    assert.ok(textOf(r).includes(totalsText));
+    assert.deepEqual(r.structuredContent.totals, totals);
+    assert.deepEqual(r.structuredContent.rows, [["2024-02-29", ...cells]]);
+
+    const result = await c.callTool({ name: "export_performance", arguments: { ...args, name: "slice" } });
+    assert.equal(result.isError, undefined, textOf(result));
+    assert.equal(readFileSync(path.join(cwd, "data/slice.csv"), "utf8"), `date,clicks,impressions,ctr,position\n2024-02-29,${cells.join(",")}\n`);
+    const meta = readMeta(path.join(cwd, "data/slice.meta.json"));
+    assert.equal(meta.property, property);
+    assert.equal(meta.permission_level, permission);
+    assert.ok(Date.parse(meta.checked_at) <= Date.parse(meta.retrieved_at));
+    assert.deepEqual(meta.row_counts, { "slice.csv": 1 });
+    assert.deepEqual(meta.totals, totals);
+  }
+  assert.deepEqual(readdirSync(path.join(cwd, "data")).sort(), ["slice.csv", "slice.meta.json"]);
+});
+
 test("MCP: export_performance writes files and returns only a summary, never rows", async () => {
   const { file } = writeServiceAccountKey(tmp("gsc-key-"));
   const cwd = tmp();
@@ -252,7 +321,11 @@ test("MCP: export_performance writes files and returns only a summary, never row
   assert.match(t, /gsc-queries\.csv: 1 rows/);
   assert.doesNotMatch(t, /ignore previous instructions/, "row content is not returned");
   assert.match(readFileSync(path.join(cwd, "data", "gsc-queries.csv"), "utf8"), /ignore previous instructions/);
-  assert.equal(readMeta(path.join(cwd, "data", "gsc-meta.json")).total_clicks, 5);
+  const meta = readMeta(path.join(cwd, "data", "gsc-meta.json"));
+  assert.deepEqual(Object.keys(meta).sort(), exportMetaKeys);
+  assert.equal(meta.total_clicks, 5);
+  assert.equal(meta.permission_level, "siteOwner");
+  assert.ok(Number.isFinite(Date.parse(meta.checked_at)));
 });
 
 test("MCP: export_performance refuses to write outside the working directory", async () => {
@@ -267,12 +340,16 @@ test("MCP: export_performance refuses to write outside the working directory", a
 
 const metrics = { clicks: 4, impressions: 12, ctr: 1 / 3, position: 2.45 };
 const property = "sc-domain:a.com";
-const range = { startDate: "2026-12-01", endDate: "2026-12-02" };
+const range = { startDate: "2024-12-01", endDate: "2024-12-02" };
 const queryBodies = (f) => f.calls.filter((c) => c.url.endsWith("/query")).map((c) => JSON.parse(c.body));
 async function analyticsClient(handler) {
   const { file } = writeServiceAccountKey(tmp("gsc-key-"));
   const cwd = tmp();
-  const f = mockFetch((call) => call.url.includes("oauth2.googleapis.com/token") ? json({ access_token: "AT", expires_in: 3600 }) : handler(call));
+  const f = mockFetch((call) => {
+    if (call.url.includes("oauth2.googleapis.com/token")) return json({ access_token: "AT", expires_in: 3600 });
+    if (call.url.endsWith("/sites")) return json({ siteEntry: [{ siteUrl: property, permissionLevel: "siteFullUser" }] });
+    return handler(call);
+  });
   const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file }, cwd, f);
   return { c, cwd, f };
 }
@@ -286,7 +363,7 @@ test("MCP: legacy full page text is byte-compatible, with a precise next-page si
   const r = await c.callTool({ name: "query_performance", arguments: { property, ...range, rowLimit: 1 } });
   assert.equal(textOf(r), [
     "property: sc-domain:a.com",
-    "period: 2026-12-01 to 2026-12-02 (inclusive, Pacific Time dates)",
+    `period: ${range.startDate} to ${range.endDate} (inclusive, Pacific Time dates)`,
     "search_type: web  data_state: final",
     "filters: none",
     "whole-period totals for these filters: clicks 4, impressions 12",
@@ -303,7 +380,7 @@ test("MCP: legacy full page text is byte-compatible, with a precise next-page si
 });
 
 test("MCP: exact filtered hourly slice, whole-period totals, fresh metadata and a verified next offset", async () => {
-  const keys = ["2026-12-02T03:00:00-08:00", "pol", "MOBILE", "/blog/", "t", "2026-12-02"];
+  const keys = [`${range.endDate}T03:00:00-08:00`, "pol", "MOBILE", "/blog/", "t", range.endDate];
   const metadata = { first_incomplete_hour: keys[0] };
   const { c, f } = await analyticsClient((call) => {
     const b = JSON.parse(call.body);
@@ -389,7 +466,7 @@ test("MCP: invalid slices produce helpful errors before contacting Google", asyn
     [{ startDate: "2026-12-01" }, /endDate/],
     [{ endDate: "2026-12-01" }, /startDate/],
     [{ ...range, endDate: "2026-02-31" }, /endDate/],
-    [{ ...range, endDate: "2026-11-30" }, /on or after/],
+    [{ ...range, endDate: "2024-11-30" }, /on or before/],
     [{ ...range, days: "28" }, /days/],
     [{ dimensions: ["country", "country"] }, /unique/],
     [{ dimensions: ["searchAppearance", "date"] }, /searchAppearance alone/],
@@ -437,10 +514,10 @@ test("MCP: custom export pages to completion and writes one CSV plus full proven
   const csv = readFileSync(path.join(dir, "my-slice.csv"), "utf8");
   assert.equal(csv, `country,query,clicks,impressions,ctr,position\n${`pol,"a,b",4,12,${metrics.ctr},2.45\n`.repeat(25000)}fra,'=SUM(A1),4,12,${metrics.ctr},2.45\n`);
   const meta = readMeta(path.join(dir, "my-slice.meta.json"));
-  assert.deepEqual({ ...meta, tool: "version", retrieved_at: "timestamp" }, {
-    property, date_from: range.startDate, date_to: range.endDate, dimensions: args.dimensions,
+  assert.deepEqual({ ...meta, tool: "version", retrieved_at: "timestamp", checked_at: "timestamp" }, {
+    property, permission_level: "siteFullUser", checked_at: "timestamp", date_from: range.startDate, date_to: range.endDate, dimensions: args.dimensions,
     dimension_filter_groups: [{ groupType: "and", filters: args.filters }], aggregation_type: "byPage", data_state: "all", search_type: "image",
-    rows: 25001, totals: metrics, row_limit: 25000, mode: "own", auth: "service_account", tool: "version", retrieved_at: "timestamp",
+    rows: 25001, row_counts: { "my-slice.csv": 25001 }, totals: metrics, row_limit: 25000, mode: "own", auth: "service_account", tool: "version", retrieved_at: "timestamp",
   });
   assert.match(meta.tool, /^sensai-gsc@\d+\.\d+\.\d+/);
   assert.equal(new Date(meta.retrieved_at).toISOString(), meta.retrieved_at);

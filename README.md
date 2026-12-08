@@ -97,7 +97,7 @@ All tools are read-only toward Google. `export_performance` advertises `readOnly
 
 | Input | Meaning |
 |---|---|
-| `startDate`, `endDate` | Inclusive `YYYY-MM-DD` dates in Pacific Time; provide both. Otherwise use `days` (1–500) and `endOffset` (0–30, default 3). `days` and `endOffset` alone do not trigger a custom export. |
+| `startDate`, `endDate` | Provide both as real, ordered `YYYY-MM-DD` dates, inclusive and not in the future in Pacific Time. Otherwise use `days` (1–500) and `endOffset` (0–30, default 3). `days` and `endOffset` alone do not trigger a custom export. |
 | `dimensions` | Ordered unique values: `query`, `page`, `country`, `device`, `date`, `searchAppearance`, `hour`, `brandedClassification`. Defaults to `["query"]`; `[]` for totals only. Group by `searchAppearance` alone, then filter by a returned appearance to break it down further. |
 | `filters` or `dimensionFilterGroups` | One array of `{dimension, operator, expression}` (AND), or an array of `{groupType: "and", filters: [...], filterLists: [...]}` groups. Operators: `equals` (default), `notEquals`, `contains`, `notContains`, `includingRegex`, `excludingRegex` (RE2). Google does not support OR groups, but a `filterLists` entry like `{dimension: "country", expressions: ["pol", "fra"]}` matches any listed value. Lists are supported for country and device only. Filters cannot use `date` or `hour`. See Google's [field-specific restrictions](https://developers.google.com/webmaster-tools/v1/searchanalytics/query#request-body). |
 | `searchType` | `web` (default), `image`, `video`, `news`, `discover`, `googleNews`, `webMultimodal`. |
@@ -107,6 +107,8 @@ All tools are read-only toward Google. `export_performance` advertises `readOnly
 Try asking your agent: “Show clicks by country and device for `/blog/` pages in the last 28 days”; “Export all image-search queries from Poland for December 2026 as `poland-images`”; or “Inspect whether `https://example.com/blog/` is indexed.”
 
 For more than a few hundred rows, prefer `export_performance`. It replaces files with the same names. Custom names use letters, digits, hyphens, and underscores, start with a letter or digit, and cannot use Windows device names or overwrite the legacy course CSVs. Custom outputs must be inside the working directory with no symlinked directories or destination files. Google [exposes at most about 50,000 rows per day per search type](https://developers.google.com/webmaster-tools/v1/how-tos/all-your-data#data_limits), can omit lower-ranked rows, and anonymizes some queries. Final data is typically delayed 2–3 days. Totals come from a separate ungrouped request and can exceed the sum of rows. An export that exceeds 250,000 rows or 100 pages fails instead of silently truncating; split large requests into shorter date ranges.
+
+Google generally retains about 16 months of data; older dates may return no rows. Metrics Google omits are blank in tables and CSVs, and `null` in totals if Google returns a totals row without that metric.
 
 ## CLI reference
 
@@ -148,12 +150,14 @@ sensai-gsc export --dimensions query,country --filter 'country equals pol' \
 | `data_state`, `search_type` | `final` and `web` for exports. |
 | `retrieved_at`, `tool`, `row_limit` | UTC export timestamp, tool/version, and page size (25,000). |
 | `mode`, `auth` | `own` or `demo`; real exports identify `oauth` or `service_account`. |
-| `total_clicks`, `row_counts` | Whole-period clicks and row counts per CSV. The total is a separate query without dimensions; it may exceed the sum of query rows because Google omits anonymized queries. |
+| `permission_level`, `checked_at` | Permission for the exported property and UTC time of the access lookup. Demo export sets these and `auth` to `null` because it does not contact Google. |
+| `total_clicks` | Whole-period clicks from a separate query without dimensions; may exceed the sum of query rows because Google omits anonymized queries. |
+| `row_counts` | Additional field with the number of rows per CSV. |
 | `synthetic`, `demo_notice` | Added by demo export to mark fictional data. |
 
-A successful real `check` also records `permission_level` and `checked_at`, plus the property, mode, and auth type. `check --demo` records `status: "skipped (mode=demo)"` and the check time.
+A successful real `check` can also record the property, mode, auth type, permission level, and check time. `check --demo` records `status: "skipped (mode=demo)"` and the check time. Neither check overwrites existing export metadata; use a different `--out` folder to save the check separately.
 
-A custom CSV uses your dimensions in order followed by `clicks,impressions,ctr,position`. Its `<name>.meta.json` records the property, dates, dimensions, filter groups, search and aggregation types, data state, row count, totals, tool version, and retrieval time. Custom exports don't modify `gsc-meta.json`.
+A custom CSV uses your dimensions in order followed by `clicks,impressions,ctr,position`. Its `<name>.meta.json` records the property, dates, dimensions, filter groups, search and aggregation types, data state, row count, totals, tool version, retrieval time, and the same access provenance (`permission_level` and `checked_at`) and per-file `row_counts` as a default export. Custom exports don't modify `gsc-meta.json`.
 
 CSV files are UTF-8 without a BOM and are always comma-delimited. Cells containing semicolons or tabs are quoted so spreadsheets that use those separators do not split the cell. The formula guard prefixes an apostrophe to formula-like text, including text after a potential separator. Disable it only if you control how the files will be read.
 

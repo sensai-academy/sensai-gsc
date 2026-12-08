@@ -18,9 +18,15 @@ export const relativeRange = {
   endOffset: z.number().int().min(0).max(30).optional().describe("Days before today to end the range (default 3); ignored when both explicit dates are given"),
 };
 
+const calendarDate = z.iso.date("Must be a real calendar date (YYYY-MM-DD)")
+  .refine((value) => !value.startsWith("0000"), "Must be a real calendar date (YYYY-MM-DD)");
+const pacificDate = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit",
+});
+
 export const sliceFields = z.strictObject({
-  startDate: z.iso.date().optional().describe("Inclusive YYYY-MM-DD (Pacific Time); requires endDate"),
-  endDate: z.iso.date().optional().describe("Inclusive YYYY-MM-DD (Pacific Time); requires startDate"),
+  startDate: calendarDate.optional().describe("Inclusive YYYY-MM-DD (Pacific Time); requires endDate"),
+  endDate: calendarDate.optional().describe("Inclusive YYYY-MM-DD (Pacific Time); requires startDate"),
   dimensions: z.array(z.enum([...filterDimension.options, "date", "hour"])).optional().describe("Group by these dimensions in order (default [\"query\"]; [] for totals). Use searchAppearance alone; hour requires hourly_all."),
   filters: z.array(filter).optional().describe("Shorthand for one AND group; don't combine with dimensionFilterGroups"),
   dimensionFilterGroups: z.array(z.strictObject({
@@ -44,9 +50,13 @@ export function validateSlice(a: SliceInput, ctx: z.RefinementCtx): void {
   const page = dims.includes("page") || filters.some((f) => f.dimension === "page");
   const news = a.searchType === "discover" || a.searchType === "googleNews";
 
-  if (a.startDate && !a.endDate) issue("endDate", "Required when startDate is provided");
-  if (a.endDate && !a.startDate) issue("startDate", "Required when endDate is provided");
-  if (a.startDate && a.endDate && a.startDate > a.endDate) issue("endDate", "Must be on or after startDate");
+  if (a.startDate && !a.endDate) issue("endDate", "startDate and endDate must be provided together");
+  if (a.endDate && !a.startDate) issue("startDate", "startDate and endDate must be provided together");
+  if (a.startDate && a.endDate) {
+    if (a.startDate > a.endDate) issue("endDate", "startDate must be on or before endDate");
+    const today = Object.fromEntries(pacificDate.formatToParts().map(({ type, value }) => [type, value]));
+    if (a.endDate > `${today.year}-${today.month}-${today.day}`) issue("endDate", "startDate and endDate must not be in the future (Pacific Time)");
+  }
   if (new Set(dims).size !== dims.length) issue("dimensions", "Dimensions must be unique");
   if (dims.includes("searchAppearance") && dims.length > 1) issue("dimensions", "Group by searchAppearance alone, then filter by that value to group by other dimensions");
   if (dims.includes("hour") && a.dataState !== "hourly_all") issue("dataState", "Use hourly_all when grouping by hour");
@@ -97,7 +107,7 @@ export function analyticsRequest(a: SliceInput & { days?: number | undefined; en
 export const metricColumns = ["clicks", "impressions", "ctr", "position"] as const;
 
 export function rowCells(r: Row, dimensions: string[]): (string | number)[] {
-  return [...dimensions.map((_, i) => r.keys?.[i] ?? ""), ...metricColumns.map((key) => r[key])];
+  return [...dimensions.map((_, i) => r.keys?.[i] ?? ""), ...metricColumns.map((key) => r[key] ?? "")];
 }
 
 export async function queryTotals(gsc: GscClient, property: string, { dimensions, ...base }: AnalyticsRequest) {
@@ -105,5 +115,6 @@ export async function queryTotals(gsc: GscClient, property: string, { dimensions
   const pageGrouping = dimensions?.includes("page") && (!base.aggregationType || base.aggregationType === "auto") &&
     !base.dimensionFilterGroups?.some((g) => g.filters?.some((f) => f.dimension === "page"));
   const [total] = await gsc.query(property, { ...base, ...(pageGrouping ? { aggregationType: "byPage" as const } : {}), rowLimit: 1 });
-  return { clicks: total?.clicks ?? 0, impressions: total?.impressions ?? 0, ctr: total?.ctr ?? 0, position: total?.position ?? 0 };
+  const metric = (key: typeof metricColumns[number]) => total ? total[key] ?? null : 0;
+  return { clicks: metric("clicks"), impressions: metric("impressions"), ctr: metric("ctr"), position: metric("position") };
 }

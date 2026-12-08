@@ -31,7 +31,7 @@ const propertyField = z.string().optional().describe("Exact Search Console prope
 const httpUrl = z.url({ protocol: /^https?$/ }).refine((value) => /^https?:\/\//i.test(value), "Use a full HTTP or HTTPS URL");
 const MAX_START_ROW = 2 ** 31 - 1;
 const PREVIEW_ROWS = 100;
-const ANALYTICS_LIMITS = "Google exposes up to about 50,000 rows per day per search type, can omit lower-ranked rows, and does not expose anonymized queries. Final data is typically delayed 2–3 days.";
+const ANALYTICS_LIMITS = "Google exposes up to about 50,000 rows per day per search type, can omit lower-ranked rows, and does not expose anonymized queries. Final data is typically delayed 2–3 days, and Google generally retains about 16 months.";
 
 function text(t: string, structuredContent?: Record<string, unknown>) {
   return { content: [{ type: "text" as const, text: t }], ...(structuredContent ? { structuredContent } : {}) };
@@ -180,8 +180,7 @@ export function createServer(deps: McpDeps): McpServer {
         const custom = hasCustomExport(a);
         const out = resolveOutDir(deps.cwd, a.out, custom);
         const { creds: c, gsc: g } = client();
-        const property = await pickProperty(g, a.property);
-        const options = { gsc: g, property, outDir: out.rel, cwd: deps.cwd, authId: c.authId };
+        const options = { gsc: g, property: a.property || deps.env.GSC_PROPERTY, outDir: out.rel, cwd: deps.cwd, authId: c.authId };
         const s = custom
           ? await runCustomExport(options, a)
           : await runExport({ ...options, days: a.days ?? 90, endOffset: a.endOffset ?? 3 });

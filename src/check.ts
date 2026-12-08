@@ -1,9 +1,11 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { resolveCredentials } from "./auth/credentials.js";
 import type { FetchFn } from "./auth/service-account.js";
 import { describeError } from "./errors.js";
+import { FILES } from "./export.js";
 import { GscClient } from "./gsc/api.js";
-import { mergeMeta, metaPath } from "./meta.js";
+import { metaPath, readMeta, writeMeta, type Meta } from "./meta.js";
 import { selectProperty, usableSites } from "./property.js";
 import { runSafetyChecks } from "./safety.js";
 
@@ -30,7 +32,16 @@ export async function runCheck(o: CheckOptions): Promise<number> {
     o.log(`  FAIL  ${m}`);
     if (fix) o.log(`        Fix: ${fix}`);
   };
-  const mp = metaPath(path.resolve(o.cwd, o.outDir));
+  const out = path.resolve(o.cwd, o.outDir);
+  const mp = metaPath(out);
+  const recordCheck = (fields: Meta) => {
+    if (readMeta(mp).retrieved_at || Object.values(FILES).some((file) => existsSync(path.join(out, file)))) {
+      warn(`left ${path.join(o.outDir, "gsc-meta.json")} unchanged to preserve existing export provenance; use a different --out folder to save this check`);
+      return;
+    }
+    writeMeta(mp, fields);
+    ok(`wrote ${path.join(o.outDir, "gsc-meta.json")}`);
+  };
 
   o.log("sensai-gsc check\n");
   const major = Number(process.versions.node.split(".")[0]);
@@ -41,8 +52,7 @@ export async function runCheck(o: CheckOptions): Promise<number> {
   ok(`Node ${process.versions.node}`);
 
   if (o.demo) {
-    mergeMeta(mp, { mode: "demo", status: "skipped (mode=demo)", checked_at: new Date().toISOString() });
-    ok(`wrote ${path.join(o.outDir, "gsc-meta.json")}`);
+    recordCheck({ mode: "demo", status: "skipped (mode=demo)", checked_at: new Date().toISOString() });
     o.log("\nskipped (mode=demo) - use `sensai-gsc export --demo` to create the synthetic demo data.");
     return failed;
   }
@@ -87,17 +97,13 @@ export async function runCheck(o: CheckOptions): Promise<number> {
     if (chosen.permissionLevel !== "siteRestrictedUser") {
       warn(`permission is ${chosen.permissionLevel} - Restricted is enough for read-only use`);
     }
-    mergeMeta(mp, {
+    recordCheck({
       property: chosen.siteUrl,
       permission_level: chosen.permissionLevel,
       auth: creds.authId,
       checked_at: new Date().toISOString(),
       mode: "own",
-      status: undefined,
-      synthetic: undefined,
-      demo_notice: undefined,
     });
-    ok(`wrote ${path.join(o.outDir, "gsc-meta.json")}`);
     if (sites.length > 1) ok(`property is readable: ${chosen.siteUrl}`);
     else o.log(`\nAll good. Property: ${chosen.siteUrl}`);
   } catch (e) {

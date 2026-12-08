@@ -1,11 +1,14 @@
 # Changelog
 
-## Unreleased (0.2.0)
+## 0.2.0 - 2026-12-08
 
 - Expanded MCP Search Analytics slices with ordered dimensions, filter groups, explicit dates, search and aggregation types, hourly data, and verified pagination up to 25,000 rows per page.
-- Added named custom CSV exports with request provenance and totals to MCP and CLI. Default course exports, commands, and file formats are unchanged.
+- Added named custom CSV exports with request provenance and totals to MCP and CLI. The legacy course commands, file names, CSV columns, and defaults stay the same.
 - Added read-only `inspect_url` and `get_sitemap` MCP tools; no OAuth scope changes.
 - Kept CI on Linux, macOS, and Windows while reducing the macOS and Windows matrix. Concurrent PR runs replace stale PR runs, never main pushes.
+- Record the exported property's permission, check time, and per-file row counts in export metadata, even without a prior `check`. `check` cannot relabel an existing export.
+- Leave metrics omitted by Google blank in CSVs and MCP tables, including for Discover and Google News; use `null` for omitted totals.
+- Reject incomplete, impossible, reversed, or future explicit date ranges in MCP and CLI before contacting Google.
 
 ## 0.1.1 - 2026-12-08
 

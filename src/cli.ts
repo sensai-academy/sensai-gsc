@@ -14,7 +14,6 @@ import { GscClient } from "./gsc/api.js";
 import { readMeta, metaPath } from "./meta.js";
 import { runMcp } from "./mcp.js";
 import { assertFullPath, resolveOutDir, tokenPath } from "./paths.js";
-import { selectProperty } from "./property.js";
 import { VERSION } from "./version.js";
 import { windowsBrowserCommand } from "./windows.js";
 import path from "node:path";
@@ -231,7 +230,6 @@ async function main(): Promise<number> {
       const m = readMeta(metaPath(path.resolve(cwd, outDir)));
       if (m.mode === "own" && typeof m.property === "string") property = m.property;
     }
-    if (!property) property = selectProperty(await gsc.listSites()).siteUrl;
     const options = { gsc, property, outDir, cwd, authId: creds.authId, csvGuard: !values["no-csv-guard"] };
     const summary = parsed
       ? await runCustomExport(options, parsed.data)
