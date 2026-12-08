@@ -82,6 +82,15 @@ args = ["-y", "@sensaiio/gsc"]
 
 For clients with an `env` section, set `GSC_PROPERTY` there to default to a property. For service-account mode, set `GOOGLE_APPLICATION_CREDENTIALS` to an absolute path on the machine running the client.
 
+### Approve exports in headless MCP clients
+
+`export_performance` writes or replaces local files (`readOnlyHint: false`), even though it cannot write to Google. If no one is present to approve the tool, configure the permission before starting an unattended job that is meant to export:
+
+- **Codex:** `codex exec` with `approval_policy = "never"` refuses an export if it still requires approval. To pre-approve only this tool, add `[mcp_servers.gsc.tools.export_performance]` with `approval_mode = "approve"` to your [Codex configuration](https://developers.openai.com/codex/config-reference). To pre-approve all tools on this server, set `default_tools_approval_mode = "approve"` in `[mcp_servers.gsc]` (or pass `-c 'mcp_servers.gsc.default_tools_approval_mode="approve"'` to `codex exec`).
+- **Claude Code:** with `claude -p`, use `--allowedTools mcp__gsc__export_performance` to allow just the export tool without a prompt, or `--allowedTools 'mcp__gsc__*'` for all GSC tools. Replace `gsc` in either client's config if you registered a different server name.
+
+Approve only the tools your job needs. The server still needs write access to its output folder; tool approval does not grant filesystem access.
+
 ## MCP tools reference
 
 All tools are read-only toward Google. Only `export_performance` advertises `readOnlyHint: false`: it writes or replaces local files, and clients may ask for approval. Successful calls return text in `content` and machine-readable data in `structuredContent` (fields below). Errors set `isError: true` and return a text message, sometimes with a fix.
@@ -105,7 +114,7 @@ Accepts the [shared analytics inputs](#shared-analytics-inputs) plus:
 {"property":"sc-domain:example.com","days":28,"dimensions":["country","device"],"filters":[{"dimension":"page","operator":"contains","expression":"/blog/"}],"rowLimit":20}
 ```
 
-Returns a Markdown table preview and whole-period clicks and impressions. The preview is normally capped at 100 rows; legacy-shaped calls without `startRow` or newer analytics options can show up to 1,000. Prefer the structured result for exact values; the text rounds fractional numbers and shortens cells.
+Returns a Markdown table preview and whole-period clicks and impressions. Google sorts by clicks descending (ties are unordered), except when grouping by `date`, when it sorts oldest first. To rank by impressions, CTR, or position, sort all available rows locally; use an export for large slices. The preview is normally capped at 100 rows; legacy-shaped calls without `startRow` or newer analytics options can show up to 1,000. Prefer the structured result for exact values; the text rounds fractional numbers and shortens cells.
 
 | Structured fields | Meaning |
 |---|---|
@@ -209,8 +218,9 @@ See Google's [Search Analytics request reference](https://developers.google.com/
 
 ### Dates, completeness, and limits
 
-- Google interprets report dates in Pacific Time (`America/Los_Angeles`); both ends are inclusive. Supply `startDate` and `endDate` together for reproducible comparisons, and do not use future dates. Relative requests retain the course behavior: calculate the dates from today's **UTC** date, then send them as Pacific reporting dates. Around UTC midnight a relative range ending at `endOffset: 0` can land a day ahead of Pacific today; use explicit dates if that matters.
-- Final data is typically delayed 2–3 days. Check `metadata` for incomplete dates/hours when using recent data. Google generally retains about **16 months**; older dates may return no data. The 500-day limit is for relative ranges, not a guarantee of available history.
+- Google interprets report dates in Pacific Time (`America/Los_Angeles`); both ends are inclusive. For “last N days,” prefer `days: N` and leave `endOffset` at `3` unless the user needs a different end date. For previous-period comparisons, pass both `startDate` and `endDate` for each window: `endOffset` cannot go past `30`. Don't use future explicit dates.
+- Relative requests retain the course behavior: calculate dates from today's **UTC** date, then send them as Pacific reporting dates. Around UTC midnight a relative range ending at `endOffset: 0` can land a day ahead of Pacific today; use explicit dates if that matters.
+- Final data is typically delayed 2–3 days. If a requested range ends more recently, it can extend past the last available finalized date even though the response or export still says `final`. Don't interpret missing trailing days as zero. If the user needs fresh data, use `all` or `hourly_all` as appropriate and check `metadata` for incomplete dates/hours when provided. Google generally retains about **16 months**; older dates may return no data. The 500-day limit is for relative ranges, not a guarantee of available history.
 - Google caps requests at **25,000 rows** and [exposes at most about 50,000 rows per day per search type](https://developers.google.com/webmaster-tools/v1/how-tos/all-your-data#data_limits). It can omit lower-ranked rows and does not expose anonymized query strings. Paging or exporting cannot recover data Google does not return.
 - Whole-period totals can exceed sums of grouped rows. Treat missing metrics as unavailable: table/CSV cells are empty, and a totals row with an omitted metric becomes `null` for that metric. If no totals row is returned the total fields are `0`.
 - Prefer exporting once a slice needs more than a few hundred rows. Each exported dataset has a safety limit of **250,000 rows or 100 pages**; if it is exceeded the export fails instead of publishing a silently truncated dataset. Retry with shorter dates or narrower filters.
@@ -338,6 +348,7 @@ For unattended jobs, create a service account in a Google Cloud project with the
 |---|---|
 | Search Console API is not enabled | In the Google Cloud project for your service account or custom OAuth client, enable **Google Search Console API** under **APIs & Services → Library**. Wait a couple of minutes and retry. If you see this with the bundled client, report an issue without including credentials. |
 | MCP tools missing or not signed in | Verify the client can run Node 18+ and `npx`, reload its MCP config, and run `auth status` on the same machine and account. Log in again for expired/rejected OAuth credentials. A configured `GOOGLE_APPLICATION_CREDENTIALS` overrides saved OAuth. |
+| MCP export requires approval | A headless client's no-prompt policy can block local writes. See [headless export approvals](#approve-exports-in-headless-mcp-clients) and enable only the permission your job needs. |
 | Several properties, or property not found | Run `check` or `list_properties`. Pass the exact value with `--property` or MCP `property`, or set `GSC_PROPERTY`. For URL-prefix properties include the scheme and trailing slash if listed. Verify the account was granted access in Search Console. |
 | Invalid date or empty/partial data | Supply both explicit dates (real dates, in order, not future Pacific dates). Check the property, search type, filters, and date range. Final data may be delayed or outside retention; try a known-good date window before using `dataState: "all"`, which can include incomplete data. |
 | Totals don't match a CSV sum | Query detail can omit anonymized or lower-ranked rows. Check requested aggregation and filters, and use the separately reported totals instead of deriving them from grouped rows. |
