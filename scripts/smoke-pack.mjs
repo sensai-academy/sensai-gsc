@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -69,12 +69,16 @@ try {
       assert.equal(status.structuredContent.tokenFilePresent, true);
       assert.equal(status.structuredContent.verified, false);
       assert.doesNotMatch(JSON.stringify(status), /smoke-fake/);
-      const analysis = await client.callTool({ name: "analyze_export", arguments: { file: path.join(data, "gsc-queries.csv") } });
+      const csv = path.join("data", "gsc-queries.csv");
+      const analysis = await client.callTool({ name: "analyze_export", arguments: { file: csv } });
       assert.equal(analysis.isError, undefined, JSON.stringify(analysis));
       assert.deepEqual(analysis.structuredContent.columns, ["clicks", "impressions"]);
       assert.equal(analysis.structuredContent.current.rows_read, meta.row_counts["gsc-queries.csv"]);
       assert.equal(analysis.structuredContent.current.mode, "demo");
       assert.ok(analysis.structuredContent.rows[0][0] > 0);
+      // process.cwd() is canonical (e.g. /private/var rather than /var on macOS).
+      const absolute = await client.callTool({ name: "analyze_export", arguments: { file: path.join(realpathSync(cwd), csv) } });
+      assert.deepEqual(absolute.structuredContent, analysis.structuredContent);
       const escaped = await client.callTool({ name: "analyze_export", arguments: { file: path.resolve(cwd, "../escape.csv") } });
       assert.equal(escaped.isError, true);
     } finally {
