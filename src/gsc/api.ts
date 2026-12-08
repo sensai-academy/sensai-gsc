@@ -8,11 +8,14 @@
  * A unit test fails if any other HTTP verb or endpoint appears in src/.
  */
 import { UserError } from "../errors.js";
+import { withFetchTimeout } from "../fetch-timeout.js";
 import type { FetchFn } from "../auth/service-account.js";
 
 export const API_BASE = "https://www.googleapis.com/webmasters/v3";
 /** Documented maximum for searchanalytics.query `rowLimit`. */
 export const MAX_ROW_LIMIT = 25000;
+const MAX_EXPORT_PAGES = 100;
+const MAX_EXPORT_ROWS = 250_000;
 
 export interface Site {
   siteUrl: string;
@@ -101,15 +104,18 @@ export class GscClient {
         headers["Content-Type"] = "application/json";
         init.body = JSON.stringify(body);
       }
-      const res = await this.fetchFn(url, init);
-      const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
-      if (res.ok) return json;
-      const transient = res.status === 429 || res.status >= 500;
+      const { ok, status, json } = await withFetchTimeout(async (signal) => {
+        const res = await this.fetchFn(url, { ...init, signal });
+        const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
+        return { ok: res.ok, status: res.status, json };
+      });
+      if (ok) return json;
+      const transient = status === 429 || status >= 500;
       if (transient && attempt < this.retries) {
         await new Promise((r) => setTimeout(r, this.retryDelayMs * 2 ** attempt));
         continue;
       }
-      throw apiError(res.status, json?.error?.message || String(res.status));
+      throw apiError(status, json?.error?.message || String(status));
     }
   }
 
@@ -132,15 +138,17 @@ export class GscClient {
   }
 
   /**
-   * Pages through ALL rows: rowLimit 25000, startRow += rowLimit, stop when a page returns fewer rows than
-   * requested (as documented). Rows go straight to the caller, never through an LLM.
+   * Stop at a short page; fail instead of silently returning a partial export if a safety limit is hit.
    */
   async queryAll(site: string, req: Omit<AnalyticsRequest, "rowLimit" | "startRow">, pageSize: number = MAX_ROW_LIMIT): Promise<Row[]> {
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_ROW_LIMIT) throw new UserError("invalid search analytics page size");
     const all: Row[] = [];
-    for (let startRow = 0; ; startRow += pageSize) {
-      const rows = await this.query(site, { ...req, rowLimit: pageSize, startRow });
+    for (let page = 0; page < MAX_EXPORT_PAGES; page++) {
+      const rows = await this.query(site, { ...req, rowLimit: pageSize, startRow: page * pageSize });
+      if (rows.length > pageSize || all.length + rows.length > MAX_EXPORT_ROWS) break;
       for (const r of rows) all.push(r);
       if (rows.length < pageSize) return all;
     }
+    throw new UserError(`search analytics export exceeded its safety limit (${MAX_EXPORT_ROWS} rows or ${MAX_EXPORT_PAGES} pages)`, "retry with a shorter date range");
   }
 }

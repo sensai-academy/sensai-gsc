@@ -1,6 +1,7 @@
 import { createSign } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { UserError } from "../errors.js";
+import { withFetchTimeout } from "../fetch-timeout.js";
 import { assertFullPath } from "../paths.js";
 import { SCOPE } from "../scope.js";
 
@@ -51,18 +52,22 @@ export async function getServiceAccountToken(
     JSON.stringify({ iss: key.client_email, scope: SCOPE, aud: key.token_uri, iat: now, exp: now + 3600 }),
   );
   const signature = createSign("RSA-SHA256").update(`${header}.${claims}`).sign(key.private_key).toString("base64url");
-  const res = await fetchFn(key.token_uri, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: `${header}.${claims}.${signature}`,
-    }),
+  const { ok, status, body } = await withFetchTimeout(async (signal) => {
+    const res = await fetchFn(key.token_uri, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        assertion: `${header}.${claims}.${signature}`,
+      }),
+      signal,
+    });
+    const body = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
+    return { ok: res.ok, status: res.status, body };
   });
-  const body = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
-  if (!res.ok || !body.access_token) {
+  if (!ok || !body.access_token) {
     throw new UserError(
-      `Google refused the key (${`${body.error || res.status} ${body.error_description || ""}`.trim()})`,
+      `Google refused the key (${`${body.error || status} ${body.error_description || ""}`.trim()})`,
       "the key may be deleted or disabled - create a new one; also check your computer clock",
     );
   }

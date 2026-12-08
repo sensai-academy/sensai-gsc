@@ -12,7 +12,7 @@ export const json = (body, status = 200) =>
 export function mockFetch(handler) {
   const calls = [];
   const fn = async (url, init = {}) => {
-    const call = { url: String(url), method: init.method ?? "GET", headers: init.headers ?? {}, body: init.body };
+    const call = { url: String(url), method: init.method ?? "GET", headers: init.headers ?? {}, body: init.body, signal: init.signal };
     calls.push(call);
     return handler(call, calls);
   };

@@ -16,6 +16,7 @@ import { runMcp } from "./mcp.js";
 import { assertFullPath, tokenPath } from "./paths.js";
 import { selectProperty } from "./property.js";
 import { VERSION } from "./version.js";
+import { windowsBrowserCommand } from "./windows.js";
 import path from "node:path";
 
 const HELP = `sensai-gsc ${VERSION} - read-only Google Search Console for AI agents (by SensAI Academy, https://sensai.io)
@@ -41,10 +42,15 @@ const log = (line: string): void => console.log(line);
 
 function openUrl(url: string): void {
   // Argument arrays only, never a shell string.
-  const [cmd, args]: [string, string[]] =
+  const command: [string, string[]] | undefined =
     process.platform === "darwin" ? ["open", [url]]
-    : process.platform === "win32" ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
+    : process.platform === "win32" ? windowsBrowserCommand(url)
     : ["xdg-open", [url]];
+  if (!command) {
+    log("Could not open a browser automatically. Use the link above.");
+    return;
+  }
+  const [cmd, args] = command;
   try {
     const child = spawn(cmd, args, { stdio: "ignore", detached: true });
     child.on("error", () => log("Could not open a browser automatically. Use the link above."));

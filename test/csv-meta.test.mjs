@@ -20,6 +20,14 @@ test("csv guards formula injection in text but never touches numbers", () => {
   assert.equal(csvCell("@sum"), "'@sum");
   assert.equal(csvCell(-3.5), "-3.5");
   assert.equal(csvCell("=x", false), "=x");
+  assert.equal(csvCell("-text"), "'-text");
+  assert.equal(csvCell("\tx"), `"'\tx"`);
+  assert.equal(csvCell("\rx"), `"'\rx"`);
+  assert.equal(csvCell("  ＝x"), "'  ＝x");
+  assert.equal(csvCell("word;=text"), `"'word;=text"`);
+  assert.equal(csvCell("word; +text"), `"'word; +text"`);
+  assert.equal(csvCell("word;ordinary text"), `"word;ordinary text"`);
+  assert.equal(csvCell("word;=text", false), `"word;=text"`);
 });
 
 test("toCsv writes header and rows with trailing newline", () => {

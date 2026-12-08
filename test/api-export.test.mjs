@@ -27,6 +27,7 @@ test("paging: rowLimit 25000, startRow advances, stops on a short page", async (
   assert.equal(f.calls[0].method, "POST");
   assert.equal(f.calls[0].url, `${API_BASE}/sites/sc-domain%3Aa.com/searchAnalytics/query`);
   assert.equal(f.calls[0].headers.Authorization, "Bearer TOKEN");
+  assert.ok(f.calls.every((c) => c.signal instanceof AbortSignal));
 });
 
 test("paging: an exactly full last page triggers one more (empty) request", async () => {
@@ -36,12 +37,28 @@ test("paging: an exactly full last page triggers one more (empty) request", asyn
   assert.equal(f.calls.length, 2);
 });
 
+test("paging: caps full pages without returning a partial export", async () => {
+  const row = { clicks: 1, impressions: 2, ctr: 0.5, position: 1 };
+  const g = client();
+  let calls = 0;
+  g.query = async (_site, req) => { calls++; return Array(req.rowLimit).fill(row); };
+  const req = { startDate: "a", endDate: "b" };
+  await assert.rejects(g.queryAll("s", req, 0), /invalid.*page size/);
+  assert.equal(calls, 0);
+  await assert.rejects(g.queryAll("s", req, 1), /export exceeded its safety limit/);
+  assert.equal(calls, 100);
+  calls = 0;
+  await assert.rejects(g.queryAll("s", req), /export exceeded its safety limit/);
+  assert.equal(calls, 11);
+});
+
 test("listSites / listSitemaps use GET on the documented URLs, site URL is encoded", async () => {
   const f = mockFetch((c) => (c.url.endsWith("/sites") ? json({ siteEntry: [{ siteUrl: "https://x.com/", permissionLevel: "siteOwner" }] }) : json({ sitemap: [{ path: "https://x.com/sitemap.xml" }] })));
   const g = client(f);
   assert.equal((await g.listSites())[0].siteUrl, "https://x.com/");
   assert.equal((await g.listSitemaps("https://x.com/"))[0].path, "https://x.com/sitemap.xml");
   assert.deepEqual(f.calls.map((c) => c.method), ["GET", "GET"]);
+  assert.ok(f.calls.every((c) => c.signal instanceof AbortSignal));
   assert.equal(f.calls[1].url, `${API_BASE}/sites/https%3A%2F%2Fx.com%2F/sitemaps`);
 });
 
