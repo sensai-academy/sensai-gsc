@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 - 2026-12-08
 
-- Document the 0.2.0 MCP inputs and outputs, CLI export flags, and CSV provenance, and add an [agent guide](docs/agents.md) with practical Search Console recipes.
+- Include the untrusted-data notice, export guidance, and CSV reading instructions in MCP structured results as well as text.
+- Explain final-data delays, date ranges for comparisons, click sorting, and when to export; warn about recent end dates even when final data was requested.
+- Give MCP-specific fixes for property and date errors, including exact property discovery and domain-property suggestions. Course tool names, inputs, and CSV/metadata formats stay the same.
+- Document MCP inputs and outputs, headless export approval, CLI export flags, and CSV provenance, and add an [agent guide](docs/agents.md) with practical Search Console recipes.
 
 ## 0.2.0 - 2026-12-08
 

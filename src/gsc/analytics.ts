@@ -14,8 +14,8 @@ const filterList = z.discriminatedUnion("dimension", [
 ]);
 
 export const relativeRange = {
-  days: z.number().int().min(1).max(500).optional().describe("Number of days; ignored when both explicit dates are given"),
-  endOffset: z.number().int().min(0).max(30).optional().describe("Days before today to end the range (default 3); ignored when both explicit dates are given"),
+  days: z.number().int().min(1).max(500).optional().describe("Prefer this for 'last N days' (or an approximate number of months); omit endOffset to end 3 days ago. Ignored with explicit dates."),
+  endOffset: z.number().int().min(0, "Use an endOffset from 0 to 30 days").max(30, "endOffset max is 30 days; use startDate and endDate for older or previous comparison periods").optional().describe("Days before today to end the range (0–30, default 3 for typically final data). For older or previous comparison periods, use startDate and endDate instead."),
 };
 
 const calendarDate = z.iso.date("Must be a real calendar date (YYYY-MM-DD)")
@@ -24,9 +24,14 @@ const pacificDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit",
 });
 
+function pacificDay(now: Date): string {
+  const { year, month, day } = Object.fromEntries(pacificDate.formatToParts(now).map(({ type, value }) => [type, value]));
+  return `${year}-${month}-${day}`;
+}
+
 export const sliceFields = z.strictObject({
-  startDate: calendarDate.optional().describe("Inclusive YYYY-MM-DD (Pacific Time); requires endDate"),
-  endDate: calendarDate.optional().describe("Inclusive YYYY-MM-DD (Pacific Time); requires startDate"),
+  startDate: calendarDate.optional().describe("Inclusive YYYY-MM-DD (Pacific Time); use with endDate for exact dates and previous comparison periods."),
+  endDate: calendarDate.optional().describe("Inclusive YYYY-MM-DD (Pacific Time); requires startDate. Dates less than 3 days old may be incomplete even with dataState final."),
   dimensions: z.array(z.enum([...filterDimension.options, "date", "hour"])).optional().describe("Group by these dimensions in order (default [\"query\"]; [] for totals). Use searchAppearance alone; hour requires hourly_all."),
   filters: z.array(filter).optional().describe("Shorthand for one AND group; don't combine with dimensionFilterGroups"),
   dimensionFilterGroups: z.array(z.strictObject({
@@ -35,7 +40,7 @@ export const sliceFields = z.strictObject({
     filterLists: z.array(filterList).optional().describe("Exact match on any of expressions for country or device"),
   })).optional().describe("Every group must match"),
   searchType: z.enum(["web", "image", "video", "news", "discover", "googleNews", "webMultimodal"]).optional().describe("Default web"),
-  aggregationType: z.enum(["auto", "byPage", "byProperty", "byNewsShowcasePanel"]).optional().describe("Default auto. byProperty cannot be used with page grouping/filtering, discover or googleNews."),
+  aggregationType: z.enum(["auto", "byPage", "byProperty", "byNewsShowcasePanel"]).optional().describe("Default auto. Page-level totals can exceed property-level totals; compare like aggregations. byProperty cannot be used with page grouping/filtering, discover or googleNews."),
   dataState: z.enum(["final", "all", "hourly_all"]).optional().describe("Default final; all includes recent partial days; hourly_all includes recent partial hours (up to 10 days, use endOffset 0 for latest)"),
 });
 
@@ -50,12 +55,13 @@ export function validateSlice(a: SliceInput, ctx: z.RefinementCtx): void {
   const page = dims.includes("page") || filters.some((f) => f.dimension === "page");
   const news = a.searchType === "discover" || a.searchType === "googleNews";
 
-  if (a.startDate && !a.endDate) issue("endDate", "startDate and endDate must be provided together");
-  if (a.endDate && !a.startDate) issue("startDate", "startDate and endDate must be provided together");
+  const datePair = "startDate and endDate must be provided together; supply the missing date or omit both to use days and endOffset";
+  if (a.startDate && !a.endDate) issue("endDate", datePair);
+  if (a.endDate && !a.startDate) issue("startDate", datePair);
   if (a.startDate && a.endDate) {
-    if (a.startDate > a.endDate) issue("endDate", "startDate must be on or before endDate");
-    const today = Object.fromEntries(pacificDate.formatToParts().map(({ type, value }) => [type, value]));
-    if (a.endDate > `${today.year}-${today.month}-${today.day}`) issue("endDate", "startDate and endDate must not be in the future (Pacific Time)");
+    if (a.startDate > a.endDate) issue("endDate", "startDate must be on or before endDate; pass the earlier date as startDate");
+    const today = pacificDay(new Date());
+    if (a.endDate > today) issue("endDate", `startDate and endDate must not be in the future (Pacific Time); choose ${today} or earlier, or use days with the default endOffset for final data`);
   }
   if (new Set(dims).size !== dims.length) issue("dimensions", "Dimensions must be unique");
   if (dims.includes("searchAppearance") && dims.length > 1) issue("dimensions", "Group by searchAppearance alone, then filter by that value to group by other dimensions");
@@ -88,6 +94,15 @@ export function computeRange(days: number, endOffset: number, now: Date = new Da
   const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - endOffset * day;
   const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
   return { startDate: isoDay(end - (days - 1) * day), endDate: isoDay(end) };
+}
+
+/** Cutoff is a Pacific calendar date, not three 24-hour periods in local time. */
+export function finalDataWarning(endDate: string, dataState: string, now: Date = new Date()): string | undefined {
+  const cutoff = computeRange(1, 3, new Date(pacificDay(now))).endDate;
+  if (dataState === "final" && endDate > cutoff) {
+    return `endDate ${endDate} is less than 3 days old in Pacific Time; even with dataState final, recent dates may be missing or incomplete. For typically final data, use days with the default endOffset or end on ${cutoff} or earlier.`;
+  }
+  return undefined;
 }
 
 export function analyticsRequest(a: SliceInput & { days?: number | undefined; endOffset?: number | undefined }, defaultDays: number, now?: Date) {
