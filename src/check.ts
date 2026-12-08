@@ -1,0 +1,97 @@
+import path from "node:path";
+import { resolveCredentials } from "./auth/credentials.js";
+import type { FetchFn } from "./auth/service-account.js";
+import { describeError } from "./errors.js";
+import { GscClient } from "./gsc/api.js";
+import { mergeMeta, metaPath } from "./meta.js";
+import { selectProperty, usableSites } from "./property.js";
+import { runSafetyChecks } from "./safety.js";
+
+type Env = Record<string, string | undefined>;
+
+export interface CheckOptions {
+  cwd: string;
+  env: Env;
+  outDir: string;
+  property?: string | undefined;
+  demo?: boolean;
+  fetchFn?: FetchFn;
+  tokenPath?: string;
+  log: (line: string) => void;
+}
+
+/** Returns the number of FAIL lines. */
+export async function runCheck(o: CheckOptions): Promise<number> {
+  let failed = 0;
+  const ok = (m: string) => o.log(`  OK    ${m}`);
+  const warn = (m: string) => o.log(`  WARN  ${m}`);
+  const fail = (m: string, fix?: string) => {
+    failed++;
+    o.log(`  FAIL  ${m}`);
+    if (fix) o.log(`        Fix: ${fix}`);
+  };
+  const mp = metaPath(path.resolve(o.cwd, o.outDir));
+
+  o.log("sensai-gsc check\n");
+  const major = Number(process.versions.node.split(".")[0]);
+  if (major < 18) {
+    fail(`Node ${process.versions.node} is too old`, "install Node 18 or newer");
+    return failed;
+  }
+  ok(`Node ${process.versions.node}`);
+
+  if (o.demo) {
+    mergeMeta(mp, { mode: "demo", status: "skipped (mode=demo)", checked_at: new Date().toISOString() });
+    ok(`wrote ${path.join(o.outDir, "gsc-meta.json")}`);
+    o.log("\nskipped (mode=demo) - use `sensai-gsc export --demo` to create the synthetic demo data.");
+    return failed;
+  }
+
+  try {
+    const creds = resolveCredentials({ env: o.env, ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.tokenPath ? { tokenPath: o.tokenPath } : {}) });
+    ok(`credentials: ${creds.label}`);
+
+    if (creds.mode === "service_account" && creds.keyPath) {
+      for (const r of runSafetyChecks({ cwd: o.cwd, keyPath: creds.keyPath })) {
+        if (r.level === "ok") ok(r.message);
+        else if (r.level === "warn") warn(r.message);
+        else fail(r.message, r.fix);
+      }
+      if (failed) {
+        o.log(`\n${failed} problem(s) above. Fix them before connecting to Google.`);
+        return failed;
+      }
+    }
+
+    const gsc = new GscClient({ getAccessToken: () => creds.getAccessToken(), ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}) });
+    await creds.getAccessToken();
+    ok("Google accepted the credentials (read-only scope)");
+
+    const sites = usableSites(await gsc.listSites());
+    if (sites.length) {
+      o.log("\n  Properties this account can read:");
+      for (const s of sites) o.log(`    ${s.siteUrl}  (${s.permissionLevel})`);
+      o.log("");
+    }
+    const chosen = selectProperty(sites, o.property || o.env.GSC_PROPERTY);
+    if (chosen.permissionLevel !== "siteRestrictedUser") {
+      warn(`permission is ${chosen.permissionLevel} - Restricted is enough for read-only use`);
+    }
+    mergeMeta(mp, {
+      property: chosen.siteUrl,
+      permission_level: chosen.permissionLevel,
+      auth: creds.authId,
+      checked_at: new Date().toISOString(),
+      mode: "own",
+      status: undefined,
+      synthetic: undefined,
+      demo_notice: undefined,
+    });
+    ok(`wrote ${path.join(o.outDir, "gsc-meta.json")}`);
+    o.log(`\nAll good. Property: ${chosen.siteUrl}`);
+  } catch (e) {
+    const d = describeError(e);
+    fail(d.message, d.fix);
+  }
+  return failed;
+}

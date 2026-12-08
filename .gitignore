@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.tgz
+.env
+.env.*
+!.env.example
+data/
+*.log
+.DS_Store
+# Never commit credentials
+gsc-token.json
+*service-account*.json
+client_secret*.json

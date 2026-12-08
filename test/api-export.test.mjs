@@ -1,0 +1,169 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { GscClient, MAX_ROW_LIMIT, API_BASE } from "../dist/gsc/api.js";
+import { computeRange, runExport, runDemoExport } from "../dist/export.js";
+import { generateDemo } from "../dist/demo.js";
+import { readMeta } from "../dist/meta.js";
+import { json, mockFetch, tmp } from "./helpers.mjs";
+
+const mk = (rows) => rows.map((r) => ({ keys: r.keys, clicks: r.c ?? 1, impressions: r.i ?? 10, ctr: 0.1, position: 2.5 }));
+const client = (fetchFn) => new GscClient({ getAccessToken: async () => "TOKEN", fetchFn, retryDelayMs: 0 });
+
+test("paging: rowLimit 25000, startRow advances, stops on a short page", async () => {
+  const pages = [
+    mk(Array.from({ length: 25000 }, (_, i) => ({ keys: [`q${i}`] }))),
+    mk(Array.from({ length: 25000 }, (_, i) => ({ keys: [`r${i}`] }))),
+    mk(Array.from({ length: 7 }, (_, i) => ({ keys: [`s${i}`] }))),
+  ];
+  const f = mockFetch((_c, calls) => json({ rows: pages[calls.length - 1] }));
+  const rows = await client(f).queryAll("sc-domain:a.com", { startDate: "2026-01-01", endDate: "2026-01-31", dimensions: ["query"] });
+  assert.equal(rows.length, 50007);
+  const bodies = f.calls.map((c) => JSON.parse(c.body));
+  assert.deepEqual(bodies.map((b) => b.startRow), [0, 25000, 50000]);
+  assert.ok(bodies.every((b) => b.rowLimit === MAX_ROW_LIMIT));
+  assert.equal(f.calls[0].method, "POST");
+  assert.equal(f.calls[0].url, `${API_BASE}/sites/sc-domain%3Aa.com/searchAnalytics/query`);
+  assert.equal(f.calls[0].headers.Authorization, "Bearer TOKEN");
+});
+
+test("paging: an exactly full last page triggers one more (empty) request", async () => {
+  const f = mockFetch((_c, calls) => json(calls.length === 1 ? { rows: mk([{ keys: ["a"] }, { keys: ["b"] }]) } : {}));
+  const rows = await client(f).queryAll("s", { startDate: "a", endDate: "b" }, 2);
+  assert.equal(rows.length, 2);
+  assert.equal(f.calls.length, 2);
+});
+
+test("listSites / listSitemaps use GET on the documented URLs, site URL is encoded", async () => {
+  const f = mockFetch((c) => (c.url.endsWith("/sites") ? json({ siteEntry: [{ siteUrl: "https://x.com/", permissionLevel: "siteOwner" }] }) : json({ sitemap: [{ path: "https://x.com/sitemap.xml" }] })));
+  const g = client(f);
+  assert.equal((await g.listSites())[0].siteUrl, "https://x.com/");
+  assert.equal((await g.listSitemaps("https://x.com/"))[0].path, "https://x.com/sitemap.xml");
+  assert.deepEqual(f.calls.map((c) => c.method), ["GET", "GET"]);
+  assert.equal(f.calls[1].url, `${API_BASE}/sites/https%3A%2F%2Fx.com%2F/sitemaps`);
+});
+
+test("API errors: disabled API, 403, retry on 429 then success", async () => {
+  await assert.rejects(client(mockFetch(() => json({ error: { message: "Google Search Console API has not been used in project 1 before or it is disabled." } }, 403))).listSites(), /not enabled/);
+  await assert.rejects(client(mockFetch(() => json({ error: { message: "User does not have sufficient permission" } }, 403))).listSites(), /no permission/);
+  const f = mockFetch((_c, calls) => (calls.length < 3 ? json({ error: { message: "slow down" } }, 429) : json({ siteEntry: [] })));
+  assert.deepEqual(await client(f).listSites(), []);
+  assert.equal(f.calls.length, 3);
+});
+
+test("computeRange: end offset and inclusive length", () => {
+  const now = new Date("2026-12-08T10:00:00Z");
+  assert.deepEqual(computeRange(90, 3, now), { startDate: "2026-09-07", endDate: "2026-12-05" });
+  assert.deepEqual(computeRange(1, 0, now), { startDate: "2026-12-08", endDate: "2026-12-08" });
+  assert.throws(() => computeRange(0, 3, now), /--days/);
+  assert.throws(() => computeRange(90, -1, now), /--end-offset/);
+});
+
+function exportFetch() {
+  return mockFetch((c) => {
+    const b = JSON.parse(c.body);
+    const dims = b.dimensions ?? [];
+    if (dims.length === 0) return json({ rows: [{ clicks: 1234, impressions: 99999, ctr: 0.0123, position: 8.1 }] });
+    if (dims.join() === "query") return json({ rows: [{ keys: ["best, \"boots\""], clicks: 10, impressions: 100, ctr: 0.1, position: 3.456 }, { keys: ["=cmd"], clicks: 1, impressions: 50, ctr: 0.02, position: 9 }] });
+    if (dims.join() === "page") return json({ rows: [{ keys: ["https://x.com/a"], clicks: 11, impressions: 150, ctr: 0.07, position: 4 }] });
+    return json({ rows: [{ keys: ["best, \"boots\"", "https://x.com/a"], clicks: 10, impressions: 100, ctr: 0.1, position: 3.456 }] });
+  });
+}
+
+test("export writes the three CSVs with exact columns, escaping, and a meta file that keeps existing fields", async () => {
+  const dir = tmp();
+  writeFileSync(path.join(dir, "data-placeholder"), "");
+  const out = path.join(dir, "data");
+  const { mergeMeta } = await import("../dist/meta.js");
+  mergeMeta(path.join(out, "gsc-meta.json"), { permission_level: "siteOwner", checked_at: "2026-12-01T00:00:00Z", custom: "keep me", status: "skipped (mode=demo)" });
+  const f = exportFetch();
+  const s = await runExport({ gsc: client(f), property: "sc-domain:a.com", days: 90, endOffset: 3, outDir: "data", cwd: dir, authId: "oauth", now: new Date("2026-12-08T10:00:00Z") });
+  assert.equal(s.total_clicks, 1234);
+  const q = readFileSync(path.join(out, "gsc-queries.csv"), "utf8");
+  assert.equal(q, `query,clicks,impressions,ctr,position\n"best, ""boots""",10,100,0.1,3.456\n'=cmd,1,50,0.02,9\n`);
+  assert.equal(readFileSync(path.join(out, "gsc-pages.csv"), "utf8").split("\n")[0], "page,clicks,impressions,ctr,position");
+  assert.equal(readFileSync(path.join(out, "gsc-query-page.csv"), "utf8").split("\n")[0], "query,page,clicks,impressions,ctr,position");
+  const meta = readMeta(path.join(out, "gsc-meta.json"));
+  assert.equal(meta.property, "sc-domain:a.com");
+  assert.equal(meta.date_from, "2026-09-07");
+  assert.equal(meta.date_to, "2026-12-05");
+  assert.equal(meta.data_state, "final");
+  assert.equal(meta.search_type, "web");
+  assert.equal(meta.row_limit, 25000);
+  assert.equal(meta.mode, "own");
+  assert.equal(meta.auth, "oauth");
+  assert.equal(meta.total_clicks, 1234);
+  assert.match(meta.tool, /^sensai-gsc@\d+\.\d+\.\d+/);
+  assert.equal(meta.retrieved_at, "2026-12-08T10:00:00.000Z");
+  assert.deepEqual(meta.row_counts, { "gsc-queries.csv": 2, "gsc-pages.csv": 1, "gsc-query-page.csv": 1 });
+  assert.equal(meta.permission_level, "siteOwner", "existing field kept");
+  assert.equal(meta.custom, "keep me");
+  assert.equal(meta.status, undefined, "stale demo status removed");
+  // every request: web, final, same dates, POST only
+  for (const c of f.calls) {
+    const b = JSON.parse(c.body);
+    assert.equal(b.type, "web");
+    assert.equal(b.dataState, "final");
+    assert.equal(c.method, "POST");
+  }
+  assert.equal(JSON.parse(f.calls[0].body).dimensions, undefined, "first request is the dimensionless total");
+});
+
+test("demo data: deterministic, >= 200 query rows, internally consistent, clearly fake", () => {
+  const a = generateDemo();
+  const b = generateDemo();
+  assert.deepEqual(a, b);
+  assert.ok(a.queries.length >= 200);
+  assert.ok(a.pages.length >= 20);
+  assert.equal(a.totalClicks, a.queries.reduce((s, r) => s + r.clicks, 0));
+  assert.equal(a.totalClicks, a.pages.reduce((s, r) => s + r.clicks, 0));
+  assert.equal(new Set(a.queries.map((r) => r.query)).size, a.queries.length);
+
+  const dir = tmp();
+  const s = runDemoExport("data", new Date("2026-12-08T00:00:00Z"), dir);
+  const meta = readMeta(path.join(dir, "data", "gsc-meta.json"));
+  assert.equal(meta.mode, "demo");
+  assert.equal(meta.synthetic, true);
+  assert.match(meta.demo_notice, /SYNTHETIC/);
+  assert.match(meta.property, /\.example$/);
+  assert.ok(s.files["gsc-queries.csv"].rows >= 200);
+  assert.deepEqual(readdirSync(path.join(dir, "data")).sort(), ["gsc-meta.json", "gsc-pages.csv", "gsc-queries.csv", "gsc-query-page.csv"]);
+  const first = readFileSync(path.join(dir, "data", "gsc-queries.csv"), "utf8");
+  runDemoExport("data", new Date("2027-01-01T00:00:00Z"), dir);
+  assert.equal(readFileSync(path.join(dir, "data", "gsc-queries.csv"), "utf8"), first, "CSV bytes identical across runs");
+});
+
+test("a real export after a demo run removes the synthetic markers", async () => {
+  const dir = tmp();
+  runDemoExport("data", new Date(), dir);
+  await runExport({ gsc: client(exportFetch()), property: "sc-domain:a.com", days: 7, endOffset: 3, outDir: "data", cwd: dir, authId: "service_account" });
+  const meta = readMeta(path.join(dir, "data", "gsc-meta.json"));
+  assert.equal(meta.mode, "own");
+  assert.equal(meta.synthetic, undefined);
+  assert.equal(meta.demo_notice, undefined);
+});
+
+test("READ-ONLY BY CONSTRUCTION: no write verbs, no write endpoints, one scope, no secrets in src", () => {
+  const src = path.join(import.meta.dirname, "..", "src");
+  const files = [];
+  const walk = (d) => readdirSync(d, { withFileTypes: true }).forEach((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : files.push(path.join(d, e.name))));
+  walk(src);
+  const all = files.map((f) => ({ f, t: readFileSync(f, "utf8") }));
+  for (const { f, t } of all) {
+    assert.doesNotMatch(t, /method:\s*["'](PUT|DELETE|PATCH)["']/, `${f} uses a write verb`);
+    assert.doesNotMatch(t, /\/auth\/webmasters["'`]/, `${f} references the read-write scope`);
+    assert.doesNotMatch(t, /PRIVATE KEY-----\s*\n?[A-Za-z0-9+/]{20,}/, `${f} embeds a key`);
+  }
+  // Search Console API calls exist only in gsc/api.ts, and only these methods are used
+  const apiUsers = all.filter(({ t }) => t.includes("googleapis.com/webmasters")).map(({ f }) => path.basename(f));
+  assert.deepEqual(apiUsers, ["api.ts"]);
+  const api = all.find(({ f }) => f.endsWith("api.ts")).t;
+  assert.deepEqual([...api.matchAll(/this\.request<[^>]*>\(\s*"(GET|POST)",\s*`([^`]+)`/g)].map((m) => `${m[1]} ${m[2].replace(/\$\{API_BASE\}/, "")}`).sort(), [
+    "GET /sites",
+    "GET /sites/${encodeURIComponent(site)}/sitemaps",
+    "POST /sites/${encodeURIComponent(site)}/searchAnalytics/query",
+  ]);
+  const scopes = all.flatMap(({ t }) => [...t.matchAll(/googleapis\.com\/auth\/[a-z.]+/g)].map((m) => m[0]));
+  assert.deepEqual([...new Set(scopes)], ["googleapis.com/auth/webmasters.readonly"]);
+});
