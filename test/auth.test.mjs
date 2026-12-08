@@ -15,9 +15,8 @@ import { formOf, json, mockFetch, tmp, writeServiceAccountKey } from "./helpers.
 
 const client = { clientId: "cid.apps.googleusercontent.com", clientSecret: "csecret", source: "env" };
 
-test("the only scope is webmasters.readonly and the bundled client is an empty placeholder", () => {
+test("the only scope is webmasters.readonly", () => {
   assert.equal(SCOPE, "https://www.googleapis.com/auth/webmasters.readonly");
-  assert.deepEqual(DEFAULT_CLIENT, { clientId: "", clientSecret: "" });
 });
 
 test("PKCE: verifier length and S256 challenge", () => {
@@ -226,13 +225,16 @@ test("token store: mode 600, atomic replace, delete", { skip: process.platform =
   assert.equal(readToken(file), null);
 });
 
-test("OAuth client resolution: file, env, then the (empty) bundled client", () => {
+test("OAuth client resolution: file, env, then the bundled client", () => {
   const dir = tmp();
   const f = path.join(dir, "client.json");
   writeFileSync(f, JSON.stringify({ installed: { client_id: "file-id", client_secret: "file-secret" } }));
   assert.deepEqual(resolveOAuthClient({ clientSecretPath: f, env: { SENSAI_GSC_CLIENT_ID: "env-id" } }), { clientId: "file-id", clientSecret: "file-secret", source: "file" });
   assert.deepEqual(resolveOAuthClient({ env: { SENSAI_GSC_CLIENT_ID: "env-id", SENSAI_GSC_CLIENT_SECRET: "env-s" } }), { clientId: "env-id", clientSecret: "env-s", source: "env" });
-  assert.throws(() => resolveOAuthClient({ env: {} }), (e) => /no bundled SensAI client/.test(e.message) && /--client-secret/.test(e.fix));
+  const bundled = resolveOAuthClient({ env: {} });
+  assert.equal(bundled.source, "bundled");
+  assert.equal(Boolean(bundled.clientId) && bundled.clientId === DEFAULT_CLIENT.clientId, true, "uses the bundled client ID");
+  assert.equal(Boolean(bundled.clientSecret) && bundled.clientSecret === DEFAULT_CLIENT.clientSecret, true, "uses the bundled client secret");
   const web = path.join(dir, "web.json");
   writeFileSync(web, JSON.stringify({ web: { client_id: "w" } }));
   assert.throws(() => readClientFile(web), /Web application/);
