@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { GscClient, MAX_ROW_LIMIT, API_BASE } from "../dist/gsc/api.js";
 import { computeRange, runExport, runDemoExport } from "../dist/export.js";
 import { generateDemo } from "../dist/demo.js";
@@ -145,7 +146,7 @@ test("a real export after a demo run removes the synthetic markers", async () =>
 });
 
 test("READ-ONLY BY CONSTRUCTION: no write verbs, no write endpoints, one scope, no secrets in src", () => {
-  const src = path.join(import.meta.dirname, "..", "src");
+  const src = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
   const files = [];
   const walk = (d) => readdirSync(d, { withFileTypes: true }).forEach((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : files.push(path.join(d, e.name))));
   walk(src);
