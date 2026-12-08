@@ -1,101 +1,66 @@
-# sensai-gsc
+# SensAI · Google Search Console
 
-**Read-only Google Search Console for AI agents: one-command login, an MCP server, and CSV export with provenance.**
+**Free, read-only Google Search Console for AI agents, with one-command login, MCP tools, and CSV export.**
 
-```bash
-npx @sensaiio/gsc auth login     # sign in with Google (read-only)
-npx @sensaiio/gsc check          # which properties can I read?
-npx @sensaiio/gsc export         # 90 days of queries and pages -> CSV + gsc-meta.json
-```
+[![npm version](https://img.shields.io/npm/v/@sensaiio/gsc)](https://www.npmjs.com/package/@sensaiio/gsc) [![CI](https://github.com/sensai-academy/sensai-gsc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sensai-academy/sensai-gsc/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Open source (MIT), by [SensAI Academy](https://sensai.io). Built for the SensAI Global course, free for everyone.
+[SensAI Academy](https://sensai.io/en/) · [Product home](https://sensai.io/gsc/) · [Privacy policy](https://sensai.io/gsc/privacy/) · [Changelog](CHANGELOG.md)
 
-[Homepage](https://sensai.io/gsc/) | [Privacy](https://sensai.io/gsc/privacy/) | [Security](SECURITY.md) | [Changelog](CHANGELOG.md)
+## What it is
 
-## Why
+`sensai-gsc` lets you list your Search Console properties, check sitemaps, query performance, and export queries and pages to CSV. Use it as a CLI or connect its local MCP server to Claude Code, Codex, or another MCP client. Use the `gsc-meta.json` alongside a data export to verify its property, dates, and totals.
 
-- **Read-only by construction.** The only OAuth scope is `https://www.googleapis.com/auth/webmasters.readonly`, and the code contains no call to any Search Console write endpoint: no sitemap submit or delete, no add or delete site. The HTTP layer is a single small file with three operations (`sites.list`, `sitemaps.list`, `searchanalytics.query`), and a unit test fails if anything else appears. An agent connected to this tool cannot change your Search Console, even if it is tricked into trying.
-- **Rows never go through the model.** `export` and the `export_performance` MCP tool page through *all* the data (25,000 rows per request) and write CSV files directly. The model only receives a summary: file paths, row counts, period, `total_clicks`.
-- **Provenance meta.** Every export writes `gsc-meta.json` with the property, date range, `data_state`, search type, `retrieved_at`, tool version and `total_clicks`. A number without a period is not evidence.
-- **One-command login.** `auth login` opens the browser, you click Allow, done. No Google Cloud project needed for the OAuth login (service-account mode is there for servers and bots).
-- **Tiny and auditable.** Two runtime dependencies: the official MCP SDK and `zod`. Auth and HTTP use Node's built-in `crypto` and `fetch`; no `googleapis` package.
+## Why read-only
 
-## Quick start
+The only OAuth scope is `https://www.googleapis.com/auth/webmasters.readonly`. The code calls exactly three Search Console operations: `sites.list`, `sitemaps.list`, and `searchanalytics.query`. It cannot add or delete properties or sitemaps. A test enforces the API and scope allowlist. OAuth uses a local loopback redirect, PKCE (S256), and a state check.
 
-Requires Node 18 or newer.
+## Requirements
+
+- Node.js 18 or newer, with `npm` and `npx` available.
+- A Google account with access to at least one verified Search Console property. A service account also works if it's been granted access. No Google account is needed for demo mode.
+
+## Install and quick start
+
+From the folder where you want the exports:
 
 ```bash
 npx @sensaiio/gsc auth login
 npx @sensaiio/gsc check
-npx @sensaiio/gsc export --days 90
+npx @sensaiio/gsc export
 ```
 
-> **Before the SensAI client is bundled (pre-release builds):** `auth login` needs an OAuth client. Pass your own Google *Desktop app* client JSON with `--client-secret /full/path/client.json`, or set `SENSAI_GSC_CLIENT_ID` and `SENSAI_GSC_CLIENT_SECRET`. Service-account mode needs none of this.
+`npx` fetches the package if needed. You can also install it with `npm install -g @sensaiio/gsc` and then run `sensai-gsc` directly. `auth login` opens Google consent using the bundled SensAI Desktop OAuth client; you do not need to create your own Google Cloud project for this login. The consent screen asks only for read-only Search Console access.
 
-`check` lists the properties you can read (unverified properties are skipped). If there's only one, or you select a readable property with `--property sc-domain:example.com` or `GSC_PROPERTY=...`, `check` confirms it and writes `data/gsc-meta.json`. If there are several and you don't select one, `check` succeeds with an `INFO` line explaining how to select one for export and leaves metadata untouched. An explicit selection that isn't readable fails.
+`check` lists readable properties and skips unverified ones. It confirms the selected property and writes `data/gsc-meta.json` if you have one readable property or select one explicitly. If there are several and none is selected, `check` exits successfully, prints a runnable example and a `.env` alternative, and leaves metadata untouched. An explicitly selected property that isn't readable fails.
 
-`export` writes into `data/` (change with `--out`):
-
-| File | Columns |
-|---|---|
-| `gsc-queries.csv` | `query,clicks,impressions,ctr,position` |
-| `gsc-pages.csv` | `page,clicks,impressions,ctr,position` |
-| `gsc-query-page.csv` | `query,page,clicks,impressions,ctr,position` |
-| `gsc-meta.json` | provenance (below) |
-
-```json
-{
-  "property": "sc-domain:example.com",
-  "date_from": "2026-09-07",
-  "date_to": "2026-12-05",
-  "data_state": "final",
-  "search_type": "web",
-  "retrieved_at": "2026-12-08T10:00:00.000Z",
-  "tool": "sensai-gsc@0.1.0",
-  "row_limit": 25000,
-  "mode": "own",
-  "auth": "oauth",
-  "total_clicks": 1234,
-  "row_counts": { "gsc-queries.csv": 8123, "gsc-pages.csv": 410, "gsc-query-page.csv": 15022 }
-}
-```
-
-Options: `--days 90`, `--end-offset 3` (the last days of data are incomplete, so the period ends 3 days ago), `--property`, `--out`.
-
-Notes on the data:
-
-- `total_clicks` comes from a separate query without dimensions (the whole period). It can be higher than the sum of the query rows, because Google does not return anonymized queries.
-- Dates are Pacific Time, as in the Search Console API. `data_state` is always `final` (complete days only).
-- CSV is UTF-8 without BOM. Text cells that start with `=`, `+`, `-`, `@` get a leading `'` so spreadsheets do not execute them as formulas (anyone can search for `=HYPERLINK(...)`). Turn this off with `--no-csv-guard`.
-
-### Demo mode (no Google account)
+Try the deterministic synthetic dataset without signing in:
 
 ```bash
-npx @sensaiio/gsc export --demo     # deterministic synthetic data for a fictional site (240 queries)
-npx @sensaiio/gsc check --demo      # records mode=demo in gsc-meta.json
+npx @sensaiio/gsc check --demo
+npx @sensaiio/gsc export --demo
 ```
 
-Demo files are clearly fake: `mode: "demo"`, `synthetic: true`, and a fictional `.example` property.
+`check --demo` records that the access check was skipped. `export --demo` generates clearly labeled synthetic data for a fictional `.example` property.
 
-## Use it from an AI agent (MCP)
+## Connect an MCP client
 
-`npx @sensaiio/gsc` with no arguments starts the MCP server (stdio), so the config is always the same:
+Sign in once with `npx @sensaiio/gsc auth login` on the machine that runs the MCP server. The server reuses the saved login, or uses `GOOGLE_APPLICATION_CREDENTIALS` when configured. It uses stdio, not a hosted endpoint.
 
-```json
-{ "command": "npx", "args": ["-y", "@sensaiio/gsc"] }
-```
-
-Sign in once in a terminal (`npx @sensaiio/gsc auth login`); the MCP server reuses the saved login.
-
-**Claude Code**
+### Claude Code
 
 ```bash
 claude mcp add gsc -- npx -y @sensaiio/gsc
 ```
 
-Add `--scope project` to share it through `.mcp.json`, or `--scope user` for all projects. Check with `claude mcp get gsc` or `/mcp`.
+Verify setup with `claude mcp get gsc` or `/mcp`. Use `--scope project` before `gsc` to share through `.mcp.json`, or `--scope user` to use it across projects.
 
-**Codex** (`~/.codex/config.toml`, or `.codex/config.toml` in a trusted project)
+### Codex
+
+```bash
+codex mcp add gsc -- npx -y @sensaiio/gsc
+```
+
+Or add this to `~/.codex/config.toml` (or `.codex/config.toml` in a trusted project):
 
 ```toml
 [mcp_servers.gsc]
@@ -103,9 +68,7 @@ command = "npx"
 args = ["-y", "@sensaiio/gsc"]
 ```
 
-or `codex mcp add gsc -- npx -y @sensaiio/gsc`.
-
-**Any other MCP client** (Claude Desktop, Cursor, ...)
+### Claude Desktop, Cursor, or another MCP client
 
 ```json
 {
@@ -115,86 +78,128 @@ or `codex mcp add gsc -- npx -y @sensaiio/gsc`.
 }
 ```
 
-For service-account mode add `"env": { "GOOGLE_APPLICATION_CREDENTIALS": "/full/path/key.json", "GSC_PROPERTY": "sc-domain:example.com" }`. Use full paths: MCP clients do not expand `~`.
+For clients with an `env` section, set `GSC_PROPERTY` there to default to a property. For service-account mode, set `GOOGLE_APPLICATION_CREDENTIALS` to an absolute path on the machine running the client.
 
-### Tools
+## MCP tools reference
 
-All tools are read-only toward Google (`readOnlyHint: true`).
+All tools use `readOnlyHint: true` and are read-only toward Google. For tools that need a property, pass `property`, set `GSC_PROPERTY`, or rely on automatic selection when exactly one property is readable.
 
-| Tool | What it does |
+| Tool | Purpose and inputs |
 |---|---|
-| `list_properties` | Properties you can read, with permission levels |
-| `query_performance` | Compact table (default 100 rows, max 1000): dimensions, date range, filters. Always states property, period, search type, data state and whole-period totals. For full data it points the model to `export_performance` |
-| `export_performance` | Same as the CLI export. Writes the CSV files and `gsc-meta.json` under the server's working directory and returns only a summary (paths, row counts, period, `total_clicks`), never the rows |
-| `list_sitemaps` | Submitted sitemaps with errors and warnings. Cannot submit or delete |
+| `list_properties` | Lists readable properties and their permission levels. No arguments. |
+| `query_performance` | Returns a compact table and whole-period totals, with property, dates, filters, search type, and data state. Inputs include `property`, `days` (28), `endOffset` (3), `startDate` and `endDate` (both required to override the relative range), `dimensions`, `filters`, `rowLimit` (100, max 1000), `searchType` (`web`), and `dataState` (`final`; use `all` to include partial data). |
+| `export_performance` | Pages through the rows Google returns, writes the CSVs and metadata, and returns only a summary. Inputs: `property`, `days` (90), `endOffset` (3), and `out` (`data`, relative to the server's working directory). |
+| `list_sitemaps` | Lists submitted sitemaps with status, errors, and warnings for `property`. It cannot submit or delete them. |
 
-Search queries and URLs are public text, so the tool descriptions and responses tell the model to treat them as data, never as instructions. `export_performance` replaces files with the same names in its output folder, and refuses folders outside the working directory (symlinks are resolved) and output files that are symlinks.
+Use `export_performance` for more than a few hundred rows. It replaces files with the same names in its output folder and refuses paths outside the working directory or symlinked output files.
 
-## Service account (servers and bots)
+## CLI reference
 
-Use this when nobody can click through a browser: cron jobs, CI, a bot on a server.
+Use `sensai-gsc` after a global install, or replace it with `npx @sensaiio/gsc`.
 
-1. In Google Cloud, create a service account, enable the *Google Search Console API*, and download a JSON key.
-2. In Search Console: *Settings -> Users and permissions -> Add user*, paste the service account email, permission *Restricted* (read-only is enough).
-3. Save the key outside any repo, readable only by you:
-   - macOS / Linux: `mkdir -p ~/.config/sensai && mv key.json ~/.config/sensai/gsc-service-account.json && chmod 600 ~/.config/sensai/gsc-service-account.json`
-   - Windows (PowerShell): move it to `$env:USERPROFILE\.config\sensai\` and restrict access with `icacls`.
-4. Point to it with the **full path** (no `~`, no relative path), in the environment or in a `.env` file in the working folder:
+| Command | Flags and behavior |
+|---|---|
+| `auth login` | `--no-browser` prints the authorization URL for headless use. `--client-secret <path>` uses your own Google Desktop client JSON (absolute path). |
+| `auth status` | Shows the active credential mode and checks whether Google accepts the credentials. |
+| `auth logout` | Attempts to revoke the saved OAuth login, then deletes the local token. Does not manage service-account keys. |
+| `check` | `--property <name>` checks one exact property, `--out <dir>` changes the metadata folder (default `data`), and `--demo` records a skipped check without talking to Google. |
+| `export` | `--property <name>` selects a property, `--days <1–500>` sets the range length (default 90), `--end-offset <0–30>` sets how many days ago it ends (default 3), and `--out <dir>` sets the output folder (default `data`). `--demo` writes synthetic files. `--no-csv-guard` disables spreadsheet formula escaping on a real export. |
+| `mcp` | Starts the stdio MCP server. No arguments also starts it when stdin is not a terminal. |
+| `--help` (`-h`, `help`), `--version` (`-v`) | Print usage or version and exit. |
 
-```bash
-GOOGLE_APPLICATION_CREDENTIALS=/Users/you/.config/sensai/gsc-service-account.json
+Real CLI export picks a property in this order: `--property`, `GSC_PROPERTY`, a real property saved in the selected output folder's `gsc-meta.json`, then the account's only readable property. The date range is inclusive. Relative ranges are calculated from today's UTC date; Google interprets the resulting dates in Pacific Time. Real exports use web search and `data_state: final`; the default end offset avoids recent, incomplete dates.
+
+## Output files and metadata
+
+| File | Columns, in order |
+|---|---|
+| `gsc-queries.csv` | `query,clicks,impressions,ctr,position` |
+| `gsc-pages.csv` | `page,clicks,impressions,ctr,position` |
+| `gsc-query-page.csv` | `query,page,clicks,impressions,ctr,position` |
+| `gsc-meta.json` | Provenance, not a CSV. |
+
+`gsc-meta.json` includes these fields after export:
+
+| Fields | Meaning |
+|---|---|
+| `property`, `date_from`, `date_to` | Property and inclusive reporting period. |
+| `data_state`, `search_type` | `final` and `web` for exports. |
+| `retrieved_at`, `tool`, `row_limit` | UTC export timestamp, tool/version, and page size (25,000). |
+| `mode`, `auth` | `own` or `demo`; real exports identify `oauth` or `service_account`. |
+| `total_clicks`, `row_counts` | Whole-period clicks and row counts per CSV. The total is a separate query without dimensions; it may exceed the sum of query rows because Google omits anonymized queries. |
+| `synthetic`, `demo_notice` | Added by demo export to mark fictional data. |
+
+A successful real `check` also records `permission_level` and `checked_at`, plus the property, mode, and auth type. `check --demo` records `status: "skipped (mode=demo)"` and the check time.
+
+CSV files are UTF-8 without a BOM. Text beginning with `=`, `+`, `-`, `@`, tab, or carriage return gets a leading apostrophe as a spreadsheet formula guard. Disable this only if you control how the files will be read.
+
+## Configuration
+
+| Setting | Purpose |
+|---|---|
+| `GSC_PROPERTY` | Exact name, e.g. `sc-domain:example.com` or `https://example.com/`. `--property` overrides it. |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Absolute path to a service-account JSON key. This mode takes precedence over a saved OAuth login. |
+| `SENSAI_GSC_CONFIG_DIR` | Override the login folder with an absolute path outside the working directory. |
+| `SENSAI_GSC_CLIENT_ID`, `SENSAI_GSC_CLIENT_SECRET` | Use a custom Desktop OAuth client for `auth login`. `--client-secret <path>` takes precedence, then these variables, then the bundled client. |
+
+Only `GSC_PROPERTY` and `GOOGLE_APPLICATION_CREDENTIALS` can be loaded from a `.env` in the working directory. Non-empty environment values take precedence. Example `.env` (add it to `.gitignore`):
+
+```dotenv
 GSC_PROPERTY=sc-domain:example.com
+GOOGLE_APPLICATION_CREDENTIALS=/full/path/outside/the/repo/service-account.json
 ```
 
-`GOOGLE_APPLICATION_CREDENTIALS` takes precedence over a saved login. `check` then also runs safety checks: `.env` is git-ignored, the key is outside the repo, the key file is mode 600, and no private key sits in tracked files or git history. Real environment variables win over `.env`. Only `GOOGLE_APPLICATION_CREDENTIALS` and `GSC_PROPERTY` are read from `.env`: a project folder cannot change the config folder or the OAuth client (`SENSAI_GSC_CONFIG_DIR`, `SENSAI_GSC_CLIENT_ID`, `SENSAI_GSC_CLIENT_SECRET` come from the real environment only, and the config folder must be outside the working directory).
+Omit the credentials setting to use your saved OAuth login. Never put key contents in `.env`.
 
-## Headless login (no browser on the machine)
+## Headless and server use
+
+For an interactive login on a machine without a browser:
 
 ```bash
 npx @sensaiio/gsc auth login --no-browser
 ```
 
-It prints a link. Open it in a browser on any other machine and approve access. Google then redirects to `http://127.0.0.1:8085/...`, a page that fails to load: that is expected. Copy the **full address** from the address bar and paste it back into the terminal.
+Open the printed link in a browser on any machine. After consent, copy the full `http://127.0.0.1:8085/...` URL from the address bar back into the terminal, even if the browser reports that the page could not load. The URL contains an authorization code; do not share it.
 
-Other auth commands: `auth status` (who and which mode, never prints tokens) and `auth logout` (revokes the login at Google and deletes the file).
+For unattended jobs, create a service account in a Google Cloud project with the Google Search Console API enabled. Add the account's email under **Search Console → Settings → Users and permissions**; Restricted is enough. Store its JSON key outside the repo, mode `600` on macOS/Linux (restrict access to your account on Windows), and set `GOOGLE_APPLICATION_CREDENTIALS` to the absolute path. `check` verifies file location, permissions on macOS/Linux, and, for Git projects, checks `.env` and scans tracked files and history for private keys.
 
-## Where things are saved
+## Troubleshooting
 
-| OS | Login (refresh token) |
+| Symptom | What to do |
 |---|---|
-| macOS | `~/.config/sensai/gsc-token.json` |
-| Linux | `~/.config/sensai/gsc-token.json` |
-| Windows | `%USERPROFILE%\.config\sensai\gsc-token.json` |
+| Search Console API is not enabled | In the Google Cloud project for your service account or custom OAuth client, enable **Google Search Console API** under **APIs & Services → Library**. Wait a couple of minutes and retry. If you see this with the bundled client, report an issue without including credentials. |
+| Several properties, or property not found | Run `check` for the readable list. Pass the exact value with `--property` or set `GSC_PROPERTY`; for URL-prefix properties include the scheme and trailing slash if listed. Verify the signed-in account was granted access in Search Console. |
+| `429` or quota errors | Requests already retry transient failures with backoff. Wait before retrying, narrow the date range or filters, and avoid concurrent broad requests. |
 
-The file is written with mode 600 on macOS and Linux. Override the folder with `SENSAI_GSC_CONFIG_DIR`.
+## Privacy and data flow
 
-## Security model
+The tool has no telemetry. It contacts Google for OAuth and Search Console, and stores its files locally. The MCP client receives tool results: compact queries include rows in the conversation, while MCP and CLI exports write rows directly to local CSV and return only summaries. Your client may process tool results according to its own privacy policy. Search queries and URLs are untrusted data, not instructions. See the [privacy policy](https://sensai.io/gsc/privacy/).
 
-- **Scope:** only `webmasters.readonly`. Google itself would refuse writes with this scope; the code does not even try them.
-- **Login:** OAuth for installed apps: loopback redirect on `127.0.0.1` (random port), PKCE (S256), a random `state` check, `access_type=offline`, `prompt=consent`. The old copy-paste (OOB) flow is not used; headless login pastes a loopback URL instead.
-- **Tokens:** only the refresh token is stored (mode 600). Access tokens live in memory. Nothing is printed: `auth status` and `check` never show tokens or keys.
-- **No secrets in this repo.** The OAuth client comes from `SENSAI_GSC_CLIENT_ID` / `SENSAI_GSC_CLIENT_SECRET`, a Google *Desktop app* client JSON passed with `--client-secret <full path>`, or the SensAI client bundled at release. Google's docs accept that a Desktop client secret is not confidential.
-- **No shell:** child processes (opening the browser, `git` checks) use argument arrays, never shell strings.
-- **Prompt injection:** query text is untrusted. It is returned as clearly marked data, and the only way for it to do harm would be to change something, which this tool cannot do.
-- Report problems privately: see [SECURITY.md](SECURITY.md).
+Refresh tokens are saved in `~/.config/sensai/gsc-token.json` on macOS/Linux (mode `600`) and `%USERPROFILE%\.config\sensai\gsc-token.json` on Windows, unless `SENSAI_GSC_CONFIG_DIR` is set. Access tokens stay in memory. The bundled Google Desktop client is a public client; it contains no user tokens or service-account private keys.
 
-## Privacy
+## Logout and revoke
 
-No analytics, no telemetry, no tracking: the tool talks only to Google (OAuth and the Search Console API), and your data stays on your machine. The login is the only thing stored, in `gsc-token.json` (see above). Full policy: https://sensai.io/gsc/privacy/
+```bash
+npx @sensaiio/gsc auth logout
+```
 
-## "Google hasn't verified this app"
+This deletes the saved login and attempts to revoke it at Google. If revocation could not be confirmed, remove the app in [Google Account permissions](https://myaccount.google.com/permissions). For a service account, remove its property access in Search Console and revoke the key in Google Cloud if it is no longer needed.
 
-Until Google has verified the SensAI OAuth app, the consent screen may show *Google hasn't verified this app*. This is expected for a new app. Click **Advanced**, then **Continue** (*Go to ... (unsafe)*). The app only asks for read-only Search Console access, and you can remove it at any time at https://myaccount.google.com/permissions or with `auth logout`. If you prefer, create your own Desktop client and pass it with `--client-secret`.
+## Contributing and releases
 
-## Development
+See [CONTRIBUTING.md](CONTRIBUTING.md). To run the mocked unit tests locally:
 
 ```bash
 npm ci
-npm test        # build + unit tests (Node's built-in test runner, mocked fetch, no network)
+npm test
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+Maintainers: the tag-triggered [publish workflow](.github/workflows/publish.yml) uses [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) (OIDC, no npm token). Before pushing a release tag, configure `sensai-academy/sensai-gsc` and `publish.yml` as an allowed GitHub publisher for `@sensaiio/gsc` on npmjs.com. If the package settings are not available yet, resolve the initial package setup before tagging.
+
+## Security
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Never post tokens or service-account keys in issues or pull requests.
 
 ## License
 
-MIT. Made by [SensAI Academy](https://sensai.io).
+[MIT](LICENSE). Made by [SensAI Academy](https://sensai.io/en/).

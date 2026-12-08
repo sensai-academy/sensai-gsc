@@ -1,17 +1,11 @@
 /**
- * PLACEHOLDER - bundled SensAI OAuth client.
+ * Bundled SensAI GSC OAuth client (Google "Desktop app" client, project sensai-gsc).
  *
- * The SensAI "Desktop app" OAuth client does not exist yet. At release time, Robert registers it in
- * Google Cloud and puts its client ID and client secret here.
- *
- * Google's installed-app documentation accepts that a Desktop client secret is not confidential
- * (it identifies the app, it does not authenticate a user). Still: do NOT add any value here until
- * the release step, and never add any other secret to this repository.
- *
- * Until then the client is read from SENSAI_GSC_CLIENT_ID / SENSAI_GSC_CLIENT_SECRET
- * or from a Google Desktop-client JSON passed with `--client-secret <path>`.
+ * Google treats a Desktop client secret as non-confidential: it identifies the app and does not
+ * authenticate a user. Users can still bring their own client with SENSAI_GSC_CLIENT_ID /
+ * SENSAI_GSC_CLIENT_SECRET or --client-secret <path>. Never add any other secret to this repository.
  */
 export const DEFAULT_CLIENT: { clientId: string; clientSecret: string } = {
-  clientId: "",
-  clientSecret: "",
+  clientId: "387994753135-aggmq3hlnp8efmhfslucqasa6g9cvsvm.apps.googleusercontent.com",
+  clientSecret: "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",
 };
