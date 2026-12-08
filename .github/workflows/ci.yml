@@ -22,8 +22,6 @@ jobs:
         os: [ubuntu-latest]
         node: [18, 20, 22, 24]
         include:
-          - os: macos-latest
-            node: 24
           - os: windows-latest
             node: 20
           - os: windows-latest
