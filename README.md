@@ -1,5 +1,7 @@
 # SensAI · Google Search Console
 
+**By [SensAI](https://sensai.io/gsc/)**, the AI search and agents program from SensAI Academy.
+
 **Free, read-only Google Search Console for AI agents, with one-command login, MCP tools, and CSV export.**
 
 [![npm version](https://img.shields.io/npm/v/@sensaiio/gsc)](https://www.npmjs.com/package/@sensaiio/gsc) [![CI](https://github.com/sensai-academy/sensai-gsc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sensai-academy/sensai-gsc/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)

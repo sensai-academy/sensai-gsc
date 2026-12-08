@@ -1,6 +1,7 @@
 {
   "name": "@sensaiio/gsc",
-  "version": "0.2.1",
+  "version": "0.2.2",
+  "mcpName": "io.github.sensai-academy/sensai-gsc",
   "description": "Read-only Google Search Console for AI agents: one-command login, MCP server and CSV export with provenance. By SensAI Academy.",
   "type": "module",
   "bin": {
@@ -9,7 +10,8 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "server.json"
   ],
   "engines": {
     "node": ">=18"
@@ -26,7 +28,12 @@
     "model-context-protocol",
     "seo",
     "read-only",
-    "cli"
+    "cli",
+    "claude-code",
+    "codex",
+    "ai-agents",
+    "search-console",
+    "sensai"
   ],
   "author": "SensAI Academy (https://sensai.io)",
   "license": "MIT",
@@ -34,7 +41,7 @@
     "type": "git",
     "url": "git+https://github.com/sensai-academy/sensai-gsc.git"
   },
-  "homepage": "https://github.com/sensai-academy/sensai-gsc#readme",
+  "homepage": "https://sensai.io/gsc/",
   "bugs": {
     "url": "https://github.com/sensai-academy/sensai-gsc/issues"
   },
