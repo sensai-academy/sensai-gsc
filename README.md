@@ -8,11 +8,13 @@
 
 ## What it is
 
-`sensai-gsc` lets you list your Search Console properties, check sitemaps, query performance, and export queries and pages to CSV. Use it as a CLI or connect its local MCP server to Claude Code, Codex, or another MCP client. Use the `gsc-meta.json` alongside a data export to verify its property, dates, and totals.
+`sensai-gsc` lets you list Search Console properties, query and export performance data, check submitted sitemaps, and inspect Google's indexed version of a URL. Use it as a CLI or connect its local MCP server to Claude Code, Codex, or another MCP client. Keep the metadata JSON alongside an export to verify its property, dates, filters, and totals.
+
+[Set up MCP](#connect-an-mcp-client) · [MCP tool reference](#mcp-tools-reference) · [CLI reference](#cli-reference) · [Output files](#output-files-and-metadata) · [Agent recipes](docs/agents.md) · [Troubleshooting](#troubleshooting)
 
 ## Why read-only
 
-The only OAuth scope is `https://www.googleapis.com/auth/webmasters.readonly`. The code calls exactly three Search Console operations: `sites.list`, `sitemaps.list`, and `searchanalytics.query`. It cannot add or delete properties or sitemaps. A test enforces the API and scope allowlist. OAuth uses a local loopback redirect, PKCE (S256), and a state check.
+The only OAuth scope is `https://www.googleapis.com/auth/webmasters.readonly`. The app calls five Search Console operations: `sites.list`, `sitemaps.list`, `sitemaps.get`, `searchanalytics.query`, and `urlInspection.index.inspect`. Search Analytics and URL Inspection use `POST` to read data, not to change Google state. The app cannot submit or delete sitemaps, change properties, run a live URL Inspection test, or request indexing. A test enforces the API and scope allowlist. OAuth uses a local loopback redirect, PKCE (S256), and a state check.
 
 ## Requirements
 
@@ -80,35 +82,148 @@ args = ["-y", "@sensaiio/gsc"]
 
 For clients with an `env` section, set `GSC_PROPERTY` there to default to a property. For service-account mode, set `GOOGLE_APPLICATION_CREDENTIALS` to an absolute path on the machine running the client.
 
+### Approve exports in headless MCP clients
+
+`export_performance` writes or replaces local files (`readOnlyHint: false`), even though it cannot write to Google. If no one is present to approve the tool, configure the permission before starting an unattended job that is meant to export:
+
+- **Codex:** `codex exec` with `approval_policy = "never"` refuses an export if it still requires approval. To pre-approve only this tool, add `[mcp_servers.gsc.tools.export_performance]` with `approval_mode = "approve"` to your [Codex configuration](https://developers.openai.com/codex/config-reference). To pre-approve all tools on this server, set `default_tools_approval_mode = "approve"` in `[mcp_servers.gsc]` (or pass `-c 'mcp_servers.gsc.default_tools_approval_mode="approve"'` to `codex exec`).
+- **Claude Code:** with `claude -p`, use `--allowedTools mcp__gsc__export_performance` to allow just the export tool without a prompt, or `--allowedTools 'mcp__gsc__*'` for all GSC tools. Replace `gsc` in either client's config if you registered a different server name.
+
+Approve only the tools your job needs. The server still needs write access to its output folder; tool approval does not grant filesystem access.
+
 ## MCP tools reference
 
-All tools are read-only toward Google. `export_performance` advertises `readOnlyHint: false` because it writes or replaces local files; MCP clients may ask for approval. The other tools advertise `readOnlyHint: true`. For tools that need a property, pass `property`, set `GSC_PROPERTY`, or rely on automatic selection when exactly one property is readable.
+All tools are read-only toward Google. Only `export_performance` advertises `readOnlyHint: false`: it writes or replaces local files, and clients may ask for approval. Successful calls return text in `content` and machine-readable data in `structuredContent` (fields below). Errors set `isError: true` and return a text message, sometimes with a fix.
 
-| Tool | Purpose and inputs |
+### `list_properties`
+
+Takes no inputs. Example arguments: `{}`.
+
+Returns a Markdown table of readable properties and permission levels. Structured fields: `auth` (credential label) and `properties` (array of `{siteUrl, permissionLevel}`). Unverified properties are excluded.
+
+### `query_performance`
+
+Accepts the [shared analytics inputs](#shared-analytics-inputs) plus:
+
+| Input | Type | Default | Allowed values and limits |
+|---|---|---|---|
+| `rowLimit` | integer | `100` | `1`–`25000`, rows per page. |
+| `startRow` | integer | `0` | Zero-based offset, `0`–`2147483647`. |
+
+```json
+{"property":"sc-domain:example.com","days":28,"dimensions":["country","device"],"filters":[{"dimension":"page","operator":"contains","expression":"/blog/"}],"rowLimit":20}
+```
+
+Returns a Markdown table preview and whole-period clicks and impressions. Google sorts by clicks descending (ties are unordered), except when grouping by `date`, when it sorts oldest first. To rank by impressions, CTR, or position, sort all available rows locally; use an export for large slices. The preview is normally capped at 100 rows; legacy-shaped calls without `startRow` or newer analytics options can show up to 1,000. Prefer the structured result for exact values; the text rounds fractional numbers and shortens cells.
+
+| Structured fields | Meaning |
 |---|---|
-| `list_properties` | Lists readable properties and their permission levels. No arguments. |
-| `query_performance` | For a small slice in context: compact Markdown preview, full page in `structuredContent.rows` (arrays matching `columns`), and whole-period totals for the same filters and aggregation. `rowLimit` defaults to 100 and maxes out at 25,000. `startRow` defaults to 0; if `hasMore` is true, reuse the request with `startRow: nextStartRow`. Defaults to 28 days. |
-| `export_performance` | For larger slices: pages through the rows Google exposes. Returns only paths, counts, and provenance, not rows. Defaults to 90 days and `out: "data"` relative to the server's working directory. With no slice options, it writes the original three CSVs and `gsc-meta.json`. With any slice option below (or `name`), it writes `<name>.csv` and `<name>.meta.json`; `name` defaults to `gsc-slice`. |
-| `list_sitemaps` | Lists submitted sitemaps with status, errors, and warnings for `property`. |
-| `get_sitemap` | Reads details about the submitted sitemap at `feedpath` (full URL), including submitted URL counts by type. |
-| `inspect_url` | Reads the Google-indexed status of `inspectionUrl` (full URL under the property), optionally localized using `languageCode` such as `en-US`. Not a live test and cannot request indexing. |
+| `property`, `startDate`, `endDate`, `type`, `dataState`, `dimensions` | The property and resolved request; `type` is the output key for `searchType`. |
+| `aggregationType`, `dimensionFilterGroups` | Included when sent in the request; shorthand `filters` is normalized to an AND group. |
+| `responseAggregationType`, `metadata` | Present if returned by Google. `metadata` can identify the first incomplete date (`first_incomplete_date`) or hour (`first_incomplete_hour`). |
+| `columns`, `rows` | Column names and the full page as arrays in that order: requested dimensions, then `clicks`, `impressions`, `ctr`, `position`. |
+| `totals` | Whole-period `{clicks, impressions, ctr, position}` for the same filters and aggregation, from a separate ungrouped request. |
+| `rowLimit`, `startRow`, `hasMore`, `nextStartRow` | Page parameters and verified pagination. If `hasMore` is `true`, repeat the same request with `startRow` set to `nextStartRow`; otherwise `nextStartRow` is `null`. Use fixed dates if paging across a day boundary. |
 
-**Slice options for `query_performance` and `export_performance`:**
+### `export_performance`
 
-| Input | Meaning |
-|---|---|
-| `startDate`, `endDate` | Provide both as real, ordered `YYYY-MM-DD` dates, inclusive and not in the future in Pacific Time. Otherwise use `days` (1–500) and `endOffset` (0–30, default 3). `days` and `endOffset` alone do not trigger a custom export. |
-| `dimensions` | Ordered unique values: `query`, `page`, `country`, `device`, `date`, `searchAppearance`, `hour`, `brandedClassification`. Defaults to `["query"]`; `[]` for totals only. Group by `searchAppearance` alone, then filter by a returned appearance to break it down further. |
-| `filters` or `dimensionFilterGroups` | One array of `{dimension, operator, expression}` (AND), or an array of `{groupType: "and", filters: [...], filterLists: [...]}` groups. Operators: `equals` (default), `notEquals`, `contains`, `notContains`, `includingRegex`, `excludingRegex` (RE2). Google does not support OR groups, but a `filterLists` entry like `{dimension: "country", expressions: ["pol", "fra"]}` matches any listed value. Lists are supported for country and device only. Filters cannot use `date` or `hour`. See Google's [field-specific restrictions](https://developers.google.com/webmaster-tools/v1/searchanalytics/query#request-body). |
-| `searchType` | `web` (default), `image`, `video`, `news`, `discover`, `googleNews`, `webMultimodal`. |
-| `aggregationType` | `auto` (default), `byPage`, `byProperty`, `byNewsShowcasePanel`. For page grouping or filtering, prefer `auto`; `byProperty` is incompatible with pages, Discover, and Google News. |
-| `dataState` | `final` (default), `all` (includes partial recent days), `hourly_all` (required with `hour`, which Google retains for up to 10 days). For recent hourly data use `endOffset: 0`. Check `structuredContent.metadata` for Google's first incomplete date or hour when present. |
+Accepts the [shared analytics inputs](#shared-analytics-inputs) plus:
 
-Try asking your agent: “Show clicks by country and device for `/blog/` pages in the last 28 days”; “Export all image-search queries from Poland for December 2026 as `poland-images`”; or “Inspect whether `https://example.com/blog/` is indexed.”
+| Input | Type | Default | Allowed values and limits |
+|---|---|---|---|
+| `out` | string | `"data"` | 1–200 characters. Relative folder inside the MCP server's working directory; cannot resolve outside it. Custom exports also refuse symlinked directories and destination files. |
+| `name` | string | `"gsc-slice"` for a custom export | 1–80 ASCII letters, digits, hyphens or underscores; starts with a letter or digit. Reserved, case-insensitive: `con`, `prn`, `aux`, `nul`, `com0`–`com9`, `lpt0`–`lpt9`, `gsc-queries`, `gsc-pages`, `gsc-query-page`. |
 
-For more than a few hundred rows, prefer `export_performance`. It replaces files with the same names. Custom names use letters, digits, hyphens, and underscores, start with a letter or digit, and cannot use Windows device names or overwrite the legacy course CSVs. Custom outputs must be inside the working directory with no symlinked directories or destination files. Google [exposes at most about 50,000 rows per day per search type](https://developers.google.com/webmaster-tools/v1/how-tos/all-your-data#data_limits), can omit lower-ranked rows, and anonymizes some queries. Final data is typically delayed 2–3 days. Totals come from a separate ungrouped request and can exceed the sum of rows. An export that exceeds 250,000 rows or 100 pages fails instead of silently truncating; split large requests into shorter date ranges.
+```json
+{"property":"sc-domain:example.com","out":"data"}
+```
 
-Google generally retains about 16 months of data; older dates may return no rows. Metrics Google omits are blank in tables and CSVs, and `null` in totals if Google returns a totals row without that metric.
+```json
+{"name":"image-countries","out":"exports/gsc","dimensions":["country"],"searchType":"image","days":28}
+```
+
+Omit `name` and slice inputs other than `property`, `days`, and `endOffset` to write the [original course files](#output-files-and-metadata). Supplying any other analytics input (even `dimensions: ["query"]` or `searchType: "web"`), or `name`, writes `<name>.csv` and `<name>.meta.json` instead. Matching files are replaced.
+
+Pages through the rows Google makes available. Returns a text summary and structured `property`, `mode`, `date_from`, `date_to`, `data_state`, `search_type`, `total_clicks`, `out_dir`, `files` (filename → `{path, rows}`), and `meta_path`. A custom export also returns the fields in its [metadata JSON](#custom-exports); its top-level `rows` is a count, not the data. Paths are relative to the server's working directory (shown in the text summary). No CSV records are sent to the client.
+
+### `list_sitemaps`
+
+| Input | Type | Default | Allowed values and limits |
+|---|---|---|---|
+| `property` | string | `GSC_PROPERTY` or the only readable property | Exact Search Console name, e.g. `sc-domain:example.com` or `https://example.com/`. |
+
+```json
+{"property":"sc-domain:example.com"}
+```
+
+Returns a Markdown table of submitted sitemaps with paths, types, last submitted/downloaded times, pending state, error/warning counts, and submitted URL counts. Structured fields: `property`, `retrieved_at` (UTC timestamp), and `sitemaps` (array of [Google sitemap objects](https://developers.google.com/webmaster-tools/v1/sitemaps#resource)).
+
+### `get_sitemap`
+
+| Input | Type | Default | Allowed values and limits |
+|---|---|---|---|
+| `property` | string | `GSC_PROPERTY` or the only readable property | Exact Search Console property name. |
+| `feedpath` | string | Required | Exact, full HTTP(S) URL of a submitted sitemap. Discover it with `list_sitemaps`. |
+
+```json
+{"property":"sc-domain:example.com","feedpath":"https://example.com/sitemap.xml"}
+```
+
+Returns a Markdown summary of type, submission/download times, pending state, errors, and warnings. Structured fields: `property` and `sitemap` (Google's sitemap object, including `contents` with submitted URL counts by type when available; these are not indexed URL counts).
+
+### `inspect_url`
+
+| Input | Type | Default | Allowed values and limits |
+|---|---|---|---|
+| `property` | string | `GSC_PROPERTY` or the only readable property | Exact Search Console property name. |
+| `inspectionUrl` | string | Required | Full HTTP(S) URL under that property. |
+| `languageCode` | string | Omitted; Google defaults to `en-US` | BCP 47-style language code, e.g. `pl` or `en-US`. The tool accepts 2–8 letters followed by zero or more hyphen-separated subtags of 1–8 letters or digits each. |
+
+```json
+{"property":"sc-domain:example.com","inspectionUrl":"https://example.com/blog/","languageCode":"en-US"}
+```
+
+Returns a Markdown summary of Google's indexed verdict, coverage, last crawl time, and Google canonical URL. Structured fields: `property`, `inspectionUrl`, and Google's [`inspectionResult`](https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect#response-body) when present. Check `inspectionResult.indexStatusResult` for details such as `userCanonical` and `googleCanonical`. This is not a live test or a way to request indexing.
+
+### Shared analytics inputs
+
+All rows in this table are optional. An explicit `property` takes precedence over `GSC_PROPERTY`; if neither is set, the account must have exactly one readable property.
+
+| Input | Type | Default | Allowed values and limits |
+|---|---|---|---|
+| `property` | string | `GSC_PROPERTY` or the only readable property | Exact Search Console property name. |
+| `days` | integer | `28` for query, `90` for export | `1`–`500`, inclusive span; ignored for a complete explicit date pair. |
+| `endOffset` | integer | `3` | `0`–`30`, days before today's UTC date; ignored for a complete explicit date pair. |
+| `startDate` | string | Start of relative range | Real `YYYY-MM-DD` calendar date, on or before `endDate`; requires `endDate`. |
+| `endDate` | string | End of relative range | Real `YYYY-MM-DD` calendar date, no later than today in Pacific Time; requires `startDate`. |
+| `dimensions` | string array | `["query"]` for query/custom export | Ordered and unique: `query`, `page`, `country`, `device`, `date`, `searchAppearance`, `hour`, `brandedClassification`. Use `[]` for totals only. Group by `searchAppearance` alone; filter by a returned value to break it down by other dimensions. `hour` requires `hourly_all`. The default course export uses its three fixed groupings instead. |
+| `filters` | filter object array | Omitted (no filters) | Shorthand for one AND group. Mutually exclusive with `dimensionFilterGroups`. |
+| `dimensionFilterGroups` | group object array | Omitted (no groups) | Every group must match; see the nested fields below. Mutually exclusive with `filters`. |
+| `searchType` | string | `"web"` | `web`, `image`, `video`, `news`, `discover`, `googleNews`, `webMultimodal`. Discover and Google News do not have search queries; choose a supported dimension such as `page` or `date`. |
+| `aggregationType` | string | Google `auto` (omitted from request) | `auto`, `byPage`, `byProperty`, `byNewsShowcasePanel`. `byProperty` is incompatible with page grouping/filtering, `discover`, and `googleNews`. `byNewsShowcasePanel` requires `discover` or `googleNews` and a `searchAppearance equals NEWS_SHOWCASE` filter, without page grouping/filtering. |
+| `dataState` | string | `"final"` | `final` for finalized data, `all` for recent data including partial days, `hourly_all` for recent hourly data including partial hours (up to 10 days). Use `endOffset: 0` for the latest hours. |
+
+| Nested input | Type | Default | Allowed values and limits |
+|---|---|---|---|
+| Filter `dimension` | string | Required | `query`, `page`, `country`, `device`, `searchAppearance`, `brandedClassification`. Not `date` or `hour`. |
+| Filter `operator` | string | `"equals"` | `equals`, `notEquals`, `contains`, `notContains`, `includingRegex`, `excludingRegex`. Regex uses [RE2](https://github.com/google/re2/wiki/Syntax). |
+| Filter `expression` | string | Required | 1–4,096 characters. For exact matching, use three-letter country codes (e.g. `pol`) or `DESKTOP`/`MOBILE`/`TABLET` for devices. `brandedClassification` requires `equals` with `BRANDED` or `NON_BRANDED`; neither grouping nor filtering by that dimension can be combined with a `query` filter. |
+| Group `groupType` | string | `"and"` | Only `and` is supported, not `or`. |
+| Group `filters` | filter object array | Omitted | All entries must match. |
+| Group `filterLists` | list object array | Omitted | All list entries must match. Within each list, any one expression can match. Do not use the same dimension in both `filters` and `filterLists`, even across groups. |
+| List `dimension` | string | Required | `country` or `device`. |
+| List `expressions` | string array | Required | 1–1,000 values. Three-letter country codes or `DESKTOP`, `MOBILE`, `TABLET` (validated case-insensitively). |
+
+See Google's [Search Analytics request reference](https://developers.google.com/webmaster-tools/v1/searchanalytics/query#request-body) for API-specific restrictions on combinations and values.
+
+### Dates, completeness, and limits
+
+- Google interprets report dates in Pacific Time (`America/Los_Angeles`); both ends are inclusive. For “last N days,” prefer `days: N` and leave `endOffset` at `3` unless the user needs a different end date. For previous-period comparisons, pass both `startDate` and `endDate` for each window: `endOffset` cannot go past `30`. Don't use future explicit dates.
+- Relative requests retain the course behavior: calculate dates from today's **UTC** date, then send them as Pacific reporting dates. Around UTC midnight a relative range ending at `endOffset: 0` can land a day ahead of Pacific today; use explicit dates if that matters.
+- Final data is typically delayed 2–3 days. If a requested range ends more recently, it can extend past the last available finalized date even though the response or export still says `final`. Don't interpret missing trailing days as zero. If the user needs fresh data, use `all` or `hourly_all` as appropriate and check `metadata` for incomplete dates/hours when provided. Google generally retains about **16 months**; older dates may return no data. The 500-day limit is for relative ranges, not a guarantee of available history.
+- Google caps requests at **25,000 rows** and [exposes at most about 50,000 rows per day per search type](https://developers.google.com/webmaster-tools/v1/how-tos/all-your-data#data_limits). It can omit lower-ranked rows and does not expose anonymized query strings. Paging or exporting cannot recover data Google does not return.
+- Whole-period totals can exceed sums of grouped rows. Treat missing metrics as unavailable: table/CSV cells are empty, and a totals row with an omitted metric becomes `null` for that metric. If no totals row is returned the total fields are `0`.
+- Prefer exporting once a slice needs more than a few hundred rows. Each exported dataset has a safety limit of **250,000 rows or 100 pages**; if it is exceeded the export fails instead of publishing a silently truncated dataset. Retry with shorter dates or narrower filters.
 
 ## CLI reference
 
@@ -116,50 +231,86 @@ Use `sensai-gsc` after a global install, or replace it with `npx @sensaiio/gsc`.
 
 | Command | Flags and behavior |
 |---|---|
-| `auth login` | `--no-browser` prints the authorization URL for headless use. `--client-secret <path>` uses your own Google Desktop client JSON (absolute path). |
+| `auth login` | `--no-browser` prints the authorization URL and prompts for the redirect URL; default opens the browser. `--client-secret <path>` accepts an absolute path to your Google Desktop client JSON; see [configuration](#configuration) for precedence. |
 | `auth status` | Shows the active credential mode and checks whether Google accepts the credentials. |
 | `auth logout` | Attempts to revoke the saved OAuth login, then deletes the local token. Does not manage service-account keys. |
-| `check` | `--property <name>` checks one exact property, `--out <dir>` changes the metadata folder (default `data`), and `--demo` records a skipped check without talking to Google. |
-| `export` | `--property <name>` selects a property, `--days <1–500>` sets the range length (default 90), `--end-offset <0–30>` sets how many days ago it ends (default 3), and `--out <dir>` sets the output folder (default `data`). `--demo` writes synthetic files. `--no-csv-guard` disables spreadsheet formula escaping on a real export. |
-| `mcp` | Starts the stdio MCP server. No arguments also starts it when stdin is not a terminal. |
+| `check` | `--property <name>` selects an exact property (otherwise `GSC_PROPERTY` or the only readable property). `--out <dir>` changes the metadata folder (default `data`). `--demo` records a skipped check without contacting Google. |
+| `export` | Writes the course files by default, or a custom dataset when any custom-only flag below is supplied. |
+| `mcp` | Starts the stdio MCP server. With no arguments the CLI starts MCP when stdin isn't a terminal, or prints help when it is. |
 | `--help` (`-h`, `help`), `--version` (`-v`) | Print usage or version and exit. |
 
-Real CLI export picks a property in this order: `--property`, `GSC_PROPERTY`, a real property saved in the selected output folder's `gsc-meta.json`, then the account's only readable property. The date range is inclusive. Relative ranges are calculated from today's UTC date; Google interprets the resulting dates in Pacific Time. The defaults are web search and `data_state: final`.
+### `export` flags
 
-For a custom dataset use `--name`, `--dimensions` (comma-separated, or `--dimensions=''` for totals only), repeatable `--filter 'dimension operator expression'` or `--filter-list 'country pol,fra'`, `--search-type`, `--aggregation-type`, `--data-state`, and/or `--start-date` plus `--end-date`. The values match the MCP options above. Repeated filters or lists are ANDed. These flags cannot be combined with `--demo`.
+| Flag | Default and accepted values |
+|---|---|
+| `--property <name>` | Exact property. Real CLI export picks `--property`, then `GSC_PROPERTY`, then a real property saved in the chosen output folder's `gsc-meta.json`, then the only readable property. MCP doesn't use saved metadata to pick a property. |
+| `--days <n>` | `90`; integer `1`–`500`. Ignored with an explicit date pair. |
+| `--end-offset <n>` | `3`; integer `0`–`30`. Ignored with an explicit date pair. |
+| `--out <dir>` | `data`; custom exports require a relative subfolder or `.` inside the working directory, with no symlinked path components or destination files. Legacy CLI export and `check` also accept absolute paths. |
+| `--demo` | Off. Writes the original files with a fixed synthetic property, dates, and data. Does not use real property or range settings. Incompatible with custom-only flags. |
+| `--no-csv-guard` | Off (formula escaping is on). Disables formula escaping only for real legacy or custom CLI exports. |
+| `--name <base>` | Custom only: `gsc-slice` when omitted; same name rules as MCP. |
+| `--dimensions <list>` | Custom only: `query` when omitted. Comma-separated ordered dimensions, or `--dimensions=''` for totals only. |
+| `--filter 'dimension operator expression'` | Custom only: no filters by default; repeatable. CLI requires an explicit operator. |
+| `--filter-list 'dimension value,value,...'` | Custom only: no lists by default; repeatable, only `country` or `device`. Each list matches any of its values; different filters and lists are ANDed. |
+| `--search-type <type>` | Custom only: `web`; same values as `searchType`. |
+| `--aggregation-type <type>` | Custom only: Google `auto`; same values and restrictions as `aggregationType`. |
+| `--data-state <state>` | Custom only: `final`; same values as `dataState`. |
+| `--start-date <YYYY-MM-DD>` | Custom only: otherwise use the relative range. Requires `--end-date`. |
+| `--end-date <YYYY-MM-DD>` | Custom only: otherwise use the relative range. Requires `--start-date`. |
+
+Custom flags use the same [slice validation](#shared-analytics-inputs) and [date rules](#dates-completeness-and-limits) as MCP. `--days`, `--end-offset`, `--out`, `--property`, and `--no-csv-guard` do not by themselves select a custom export.
 
 ```bash
-sensai-gsc export --dimensions query,country --filter 'country equals pol' \
-  --search-type image --name my-slice --days 28
+sensai-gsc export --dimensions query,country --filter-list 'country pol,fra' \
+  --search-type image --name image-queries --days 28
 ```
 
 ## Output files and metadata
+
+### Default course export
+
+The default export (including `export --demo`) writes these file names and column orders unchanged:
 
 | File | Columns, in order |
 |---|---|
 | `gsc-queries.csv` | `query,clicks,impressions,ctr,position` |
 | `gsc-pages.csv` | `page,clicks,impressions,ctr,position` |
 | `gsc-query-page.csv` | `query,page,clicks,impressions,ctr,position` |
-| `gsc-meta.json` | Provenance, not a CSV. |
+| `gsc-meta.json` | JSON provenance, described below. |
 
-`gsc-meta.json` includes these fields after export:
+`gsc-meta.json` after export:
 
-| Fields | Meaning |
+| Field | Type and meaning |
 |---|---|
-| `property`, `date_from`, `date_to` | Property and inclusive reporting period. |
-| `data_state`, `search_type` | `final` and `web` for exports. |
-| `retrieved_at`, `tool`, `row_limit` | UTC export timestamp, tool/version, and page size (25,000). |
-| `mode`, `auth` | `own` or `demo`; real exports identify `oauth` or `service_account`. |
-| `permission_level`, `checked_at` | Permission for the exported property and UTC time of the access lookup. Demo export sets these and `auth` to `null` because it does not contact Google. |
-| `total_clicks` | Whole-period clicks from a separate query without dimensions; may exceed the sum of query rows because Google omits anonymized queries. |
-| `row_counts` | Additional field with the number of rows per CSV. |
-| `synthetic`, `demo_notice` | Added by demo export to mark fictional data. |
+| `property` | String: exact exported property. |
+| `date_from`, `date_to` | Strings: inclusive reporting dates (`YYYY-MM-DD`). |
+| `data_state`, `search_type` | Strings: `final` and `web` for the course export. |
+| `retrieved_at`, `checked_at` | UTC ISO timestamps for export and access lookup; `checked_at` is `null` in demo export. |
+| `tool`, `row_limit` | Tool/version string, e.g. `sensai-gsc@0.2.0`; numeric page size, `25000`. |
+| `mode`, `auth` | `mode` is `own` or `demo`; `auth` is `oauth`, `service_account`, or `null` in demo export. |
+| `permission_level` | Search Console permission string for the exported property, or `null` in demo export. |
+| `total_clicks` | Number or `null`: whole-period clicks from a separate query without dimensions, or synthetic clicks in demo mode. |
+| `row_counts` | Object with numeric data row counts keyed by `gsc-queries.csv`, `gsc-pages.csv`, and `gsc-query-page.csv`. Headers do not count as rows. |
+| `synthetic`, `demo_notice` | Demo export only: `true` and a warning string that the data is fictional. |
 
-A successful real `check` can also record the property, mode, auth type, permission level, and check time. `check --demo` records `status: "skipped (mode=demo)"` and the check time. Neither check overwrites existing export metadata; use a different `--out` folder to save the check separately.
+A real `check` saved before any export contains `property`, `mode: "own"`, `auth`, `permission_level`, and `checked_at`. A saved `check --demo` contains `mode: "demo"`, `status: "skipped (mode=demo)"`, and `checked_at`. A check leaves metadata untouched if it has an export timestamp or any course CSV already exists. Use a different `--out` folder to save the check separately.
 
-A custom CSV uses your dimensions in order followed by `clicks,impressions,ctr,position`. Its `<name>.meta.json` records the property, dates, dimensions, filter groups, search and aggregation types, data state, row count, totals, tool version, retrieval time, and the same access provenance (`permission_level` and `checked_at`) and per-file `row_counts` as a default export. Custom exports don't modify `gsc-meta.json`.
+### Custom exports
 
-CSV files are UTF-8 without a BOM and are always comma-delimited. Cells containing semicolons or tabs are quoted so spreadsheets that use those separators do not split the cell. The formula guard prefixes an apostrophe to formula-like text, including text after a potential separator. Disable it only if you control how the files will be read.
+`<name>.csv` contains the requested dimensions in order (none for `dimensions: []`), followed by `clicks,impressions,ctr,position`. `ctr` is a ratio, not a percentage; `position` is Google's average position. `<name>.meta.json` does not replace `gsc-meta.json`.
+
+| Custom metadata fields | Type and meaning |
+|---|---|
+| `property`, `permission_level`, `checked_at`, `retrieved_at`, `tool`, `row_limit`, `date_from`, `date_to`, `auth` | Same meanings and types as the real course export. |
+| `mode` | String: `own`. |
+| `data_state`, `search_type`, `aggregation_type` | Strings: requested values, including effective defaults (`final`, `web`, `auto`). `aggregation_type` isn't Google's resolved response aggregation. |
+| `dimensions` | Array of dimension names in CSV order. |
+| `dimension_filter_groups` | Normalized array of group objects (same shape as `dimensionFilterGroups`); `[]` when unfiltered. |
+| `rows`, `row_counts` | Numeric data row count and object `{ "<name>.csv": <count> }`. |
+| `totals` | Object with `clicks`, `impressions`, `ctr`, `position` (numbers or `null`), from the ungrouped whole-period query. `total_clicks` is an MCP summary field, not a key in `<name>.meta.json`. |
+
+Both kinds of CSV are UTF-8 without a BOM and always comma-delimited. Cells containing semicolons or tabs are quoted so spreadsheets that use those separators do not split the cell. The formula guard prefixes an apostrophe to formula-like text, including text after a potential separator. Disable it only if you control how the files will be read.
 
 ## Configuration
 
@@ -196,9 +347,15 @@ For unattended jobs, create a service account in a Google Cloud project with the
 | Symptom | What to do |
 |---|---|
 | Search Console API is not enabled | In the Google Cloud project for your service account or custom OAuth client, enable **Google Search Console API** under **APIs & Services → Library**. Wait a couple of minutes and retry. If you see this with the bundled client, report an issue without including credentials. |
-| Several properties, or property not found | Run `check` for the readable list. Pass the exact value with `--property` or set `GSC_PROPERTY`; for URL-prefix properties include the scheme and trailing slash if listed. Verify the signed-in account was granted access in Search Console. |
-| `429` or quota errors | Requests already retry transient failures with backoff. Wait before retrying, narrow the date range or filters, and avoid concurrent broad requests. For heavy usage, use your own OAuth client or service account to avoid the bundled client's shared quota. |
-| Timeout or export safety limit | Google requests time out after 30 seconds. An export fails before writing files if a table needs more than 250,000 rows or 100 page requests. Check your connection or retry with a shorter date range. |
+| MCP tools missing or not signed in | Verify the client can run Node 18+ and `npx`, reload its MCP config, and run `auth status` on the same machine and account. Log in again for expired/rejected OAuth credentials. A configured `GOOGLE_APPLICATION_CREDENTIALS` overrides saved OAuth. |
+| MCP export requires approval | A headless client's no-prompt policy can block local writes. See [headless export approvals](#approve-exports-in-headless-mcp-clients) and enable only the permission your job needs. |
+| Several properties, or property not found | Run `check` or `list_properties`. Pass the exact value with `--property` or MCP `property`, or set `GSC_PROPERTY`. For URL-prefix properties include the scheme and trailing slash if listed. Verify the account was granted access in Search Console. |
+| Invalid date or empty/partial data | Supply both explicit dates (real dates, in order, not future Pacific dates). Check the property, search type, filters, and date range. Final data may be delayed or outside retention; try a known-good date window before using `dataState: "all"`, which can include incomplete data. |
+| Totals don't match a CSV sum | Query detail can omit anonymized or lower-ranked rows. Check requested aggregation and filters, and use the separately reported totals instead of deriving them from grouped rows. |
+| Sitemap or inspected URL not found | Use the exact sitemap path from `list_sitemaps`. For URL Inspection, make sure the complete URL is under the exact property; indexed coverage need not match current live content. |
+| Export path rejected or files not where expected | MCP resolves `out` relative to the server's working directory shown in the tool summary, which may not be your project. Use a normal relative folder inside it and a valid `name`; custom exports refuse symlinks. |
+| `429` or quota errors | Requests already retry transient failures with backoff. Wait before retrying, narrow the date range or filters, and avoid concurrent broad requests. A separate OAuth client or service account avoids the bundled client's shared project quota, but not Google's property-level limits. |
+| Timeout or export safety limit | Google requests time out after 30 seconds. If a dataset exceeds the row or page budget it isn't published. Check your connection or retry with a shorter date range. |
 
 ## Privacy and data flow
 

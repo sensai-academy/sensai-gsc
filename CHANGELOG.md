@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Document the 0.2.0 MCP inputs and outputs, CLI export flags, and CSV provenance, and add an [agent guide](docs/agents.md) with practical Search Console recipes.
+
 ## 0.2.0 - 2026-12-08
 
 - Expanded MCP Search Analytics slices with ordered dimensions, filter groups, explicit dates, search and aggregation types, hourly data, and verified pagination up to 25,000 rows per page.
