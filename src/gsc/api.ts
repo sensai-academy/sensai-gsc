@@ -1,11 +1,9 @@
 /**
  * Search Console API v3 client - READ-ONLY BY CONSTRUCTION.
  *
- * This module is the only place that talks to the Search Console API, and it exposes exactly three
- * operations: sites.list (GET), sitemaps.list (GET) and searchanalytics.query (POST, which is a read:
- * it only returns data). There is no code path for sitemaps.submit/delete or sites.add/delete, and
- * the OAuth scope is webmasters.readonly, so Google would refuse such calls anyway.
- * A unit test fails if any other HTTP verb or endpoint appears in src/.
+ * This module is the only place that calls the Search Console API. The POST calls (Search Analytics
+ * and URL Inspection) only return data; the OAuth scope is webmasters.readonly. A test allowlists
+ * every endpoint used here.
  */
 import { UserError } from "../errors.js";
 import { withFetchTimeout } from "../fetch-timeout.js";
@@ -31,9 +29,15 @@ export interface Row {
 }
 
 export interface Filter {
-  dimension: "query" | "page" | "country" | "device" | "searchAppearance";
+  dimension: "query" | "page" | "country" | "device" | "searchAppearance" | "brandedClassification";
   operator?: "equals" | "contains" | "notEquals" | "notContains" | "includingRegex" | "excludingRegex";
   expression: string;
+}
+
+interface FilterGroup {
+  groupType: "and";
+  filters?: Filter[];
+  filterLists?: { dimension: "country" | "device"; expressions: string[] }[];
 }
 
 export interface AnalyticsRequest {
@@ -41,10 +45,21 @@ export interface AnalyticsRequest {
   endDate: string;
   dimensions?: string[];
   type?: string;
-  dataState?: "final" | "all";
-  dimensionFilterGroups?: { groupType: "and"; filters: Filter[] }[];
+  aggregationType?: "auto" | "byProperty" | "byPage" | "byNewsShowcasePanel";
+  dataState?: "final" | "all" | "hourly_all";
+  dimensionFilterGroups?: FilterGroup[];
   rowLimit?: number;
   startRow?: number;
+}
+
+interface AnalyticsPage {
+  rows?: Row[];
+  responseAggregationType?: string;
+  metadata?: Record<string, string>;
+}
+
+interface InspectionResponse {
+  inspectionResult?: Record<string, unknown>;
 }
 
 export interface Sitemap {
@@ -131,24 +146,43 @@ export class GscClient {
     return r.sitemap ?? [];
   }
 
-  /** searchanalytics.query - one page. */
-  async query(site: string, req: AnalyticsRequest): Promise<Row[]> {
-    const r = await this.request<{ rows?: Row[] }>("POST", `${API_BASE}/sites/${encodeURIComponent(site)}/searchAnalytics/query`, req);
-    return r.rows ?? [];
+  /** sitemaps.get */
+  async getSitemap(site: string, feedpath: string): Promise<Sitemap> {
+    return this.request<Sitemap>("GET", `${API_BASE}/sites/${encodeURIComponent(site)}/sitemaps/${encodeURIComponent(feedpath)}`);
   }
 
-  /**
-   * Stop at a short page; fail instead of silently returning a partial export if a safety limit is hit.
-   */
-  async queryAll(site: string, req: Omit<AnalyticsRequest, "rowLimit" | "startRow">, pageSize: number = MAX_ROW_LIMIT): Promise<Row[]> {
+  /** urlInspection.index.inspect (indexed version, not a live test). */
+  async inspectUrl(site: string, inspectionUrl: string, languageCode?: string): Promise<InspectionResponse> {
+    return this.request<InspectionResponse>("POST", `https://searchconsole.googleapis.com/v1/urlInspection/index:inspect`, { siteUrl: site, inspectionUrl, languageCode });
+  }
+
+  /** searchanalytics.query - one page, with aggregation and freshness metadata when available. */
+  async queryPage(site: string, req: AnalyticsRequest): Promise<AnalyticsPage & { rows: Row[] }> {
+    const r = await this.request<AnalyticsPage>("POST", `${API_BASE}/sites/${encodeURIComponent(site)}/searchAnalytics/query`, req);
+    return { ...r, rows: r.rows ?? [] };
+  }
+
+  async query(site: string, req: AnalyticsRequest): Promise<Row[]> {
+    return (await this.queryPage(site, req)).rows;
+  }
+
+  /** Stop at a short page; fail instead of silently publishing a partial export at the safety limit. */
+  async *queryPages(site: string, req: Omit<AnalyticsRequest, "rowLimit" | "startRow">, pageSize: number = MAX_ROW_LIMIT): AsyncGenerator<Row[]> {
     if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_ROW_LIMIT) throw new UserError("invalid search analytics page size");
-    const all: Row[] = [];
+    let total = 0;
     for (let page = 0; page < MAX_EXPORT_PAGES; page++) {
       const rows = await this.query(site, { ...req, rowLimit: pageSize, startRow: page * pageSize });
-      if (rows.length > pageSize || all.length + rows.length > MAX_EXPORT_ROWS) break;
-      for (const r of rows) all.push(r);
-      if (rows.length < pageSize) return all;
+      total += rows.length;
+      if (rows.length > pageSize || total > MAX_EXPORT_ROWS) break;
+      if (rows.length) yield rows;
+      if (rows.length < pageSize) return;
     }
     throw new UserError(`search analytics export exceeded its safety limit (${MAX_EXPORT_ROWS} rows or ${MAX_EXPORT_PAGES} pages)`, "retry with a shorter date range");
+  }
+
+  async queryAll(site: string, req: Omit<AnalyticsRequest, "rowLimit" | "startRow">, pageSize?: number): Promise<Row[]> {
+    const all: Row[] = [];
+    for await (const rows of this.queryPages(site, req, pageSize)) for (const r of rows) all.push(r);
+    return all;
   }
 }

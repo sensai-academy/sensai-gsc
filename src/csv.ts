@@ -1,7 +1,8 @@
-import { lstatSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { UserError } from "./errors.js";
+import { assertNotSymlink } from "./paths.js";
 
 export type Cell = string | number;
 
@@ -15,10 +16,33 @@ export function csvCell(value: Cell, guard = true): string {
   return /[",;\t\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+export function csvRows(rows: Cell[][], guard = true): string {
+  return rows.length ? rows.map((r) => r.map((c) => csvCell(c, guard)).join(",")).join("\n") + "\n" : "";
+}
+
 export function toCsv(columns: string[], rows: Cell[][], guard = true): string {
-  const lines = [columns.join(",")];
-  for (const r of rows) lines.push(r.map((c) => csvCell(c, guard)).join(","));
-  return lines.join("\n") + "\n";
+  return columns.join(",") + "\n" + csvRows(rows, guard);
+}
+
+/** Write paged CSV without holding every page in memory or replacing an existing file on API failure. */
+export async function writePagedCsv(file: string, columns: string[], chunks: AsyncIterable<string>, beforeRename: () => void): Promise<void> {
+  mkdirSync(path.dirname(file), { recursive: true });
+  assertNotSymlink(file);
+  const tmp = `${file}.${randomBytes(8).toString("hex")}.tmp`;
+  const fd = openSync(tmp, "wx");
+  try {
+    try {
+      writeFileSync(fd, columns.join(",") + "\n");
+      for await (const chunk of chunks) writeFileSync(fd, chunk);
+    } finally {
+      closeSync(fd);
+    }
+    beforeRename();
+    renameSync(tmp, file);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 /** UTF-8, no BOM, atomic. Refuses to write if the target is an existing symlink. */

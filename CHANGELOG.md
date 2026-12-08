@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (0.2.0)
+
+- Expanded MCP Search Analytics slices with ordered dimensions, filter groups, explicit dates, search and aggregation types, hourly data, and verified pagination up to 25,000 rows per page.
+- Added named custom CSV exports with request provenance and totals to MCP and CLI. Default course exports, commands, and file formats are unchanged.
+- Added read-only `inspect_url` and `get_sitemap` MCP tools; no OAuth scope changes.
+- Kept CI on Linux, macOS, and Windows while reducing the macOS and Windows matrix. Concurrent PR runs replace stale PR runs, never main pushes.
+
 ## 0.1.1 - 2026-12-08
 
 - Harden CSV formula escaping for spreadsheet locales that use semicolons or tabs.

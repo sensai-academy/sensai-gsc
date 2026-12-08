@@ -8,12 +8,12 @@ import { loginHeadless, loginWithBrowser, refreshAccessToken, revokeToken } from
 import { deleteToken, readToken, writeToken } from "./auth/token-store.js";
 import { runCheck } from "./check.js";
 import { loadDotEnv } from "./dotenv.js";
-import { describeError } from "./errors.js";
-import { runDemoExport, runExport, type ExportSummary } from "./export.js";
+import { describeError, UserError } from "./errors.js";
+import { customExportSchema, runCustomExport, runDemoExport, runExport, type ExportSummary } from "./export.js";
 import { GscClient } from "./gsc/api.js";
 import { readMeta, metaPath } from "./meta.js";
 import { runMcp } from "./mcp.js";
-import { assertFullPath, tokenPath } from "./paths.js";
+import { assertFullPath, resolveOutDir, tokenPath } from "./paths.js";
 import { selectProperty } from "./property.js";
 import { VERSION } from "./version.js";
 import { windowsBrowserCommand } from "./windows.js";
@@ -28,6 +28,9 @@ Usage:
   sensai-gsc check [--property P] [--out data] [--demo]            verify access, pick the property, write gsc-meta.json
   sensai-gsc export [--property P] [--days 90] [--end-offset 3] [--out data] [--demo]
                                                                    write gsc-queries.csv, gsc-pages.csv, gsc-query-page.csv, gsc-meta.json
+    Custom slice: [--name NAME] [--dimensions query,country] [--filter 'country equals pol' ...]
+                  [--filter-list 'country pol,fra' ...] [--search-type TYPE] [--aggregation-type TYPE]
+                  [--data-state STATE] [--start-date YYYY-MM-DD --end-date YYYY-MM-DD]
   sensai-gsc mcp                                                   start the MCP server (stdio)
   sensai-gsc --help | --version
 
@@ -72,6 +75,20 @@ function printSummary(s: ExportSummary): void {
   log(`  total_clicks: ${s.total_clicks}`);
   for (const [name, f] of Object.entries(s.files)) log(`  ${f.path}  ${f.rows} rows  (${name})`);
   log(`  provenance:   ${s.meta_path}`);
+}
+
+function parseFilter(raw: string) {
+  const match = /^(\S+)\s+(\S+)\s+([\s\S]+)$/.exec(raw);
+  if (!match) throw new UserError("--filter must be 'dimension operator expression', e.g. 'country equals pol'");
+  const [, dimension, operator, expression] = match;
+  return { dimension, operator, expression };
+}
+
+function parseFilterList(raw: string) {
+  const match = /^(\S+)\s+(.+)$/.exec(raw);
+  if (!match) throw new UserError("--filter-list must be 'dimension value,value,...', e.g. 'country pol,fra'");
+  const [, dimension, values] = match;
+  return { dimension, expressions: values!.split(",").map((v) => v.trim()) };
 }
 
 async function authCommand(sub: string | undefined, rest: string[], env: Record<string, string | undefined>): Promise<number> {
@@ -169,26 +186,56 @@ async function main(): Promise<number> {
         out: { type: "string", default: "data" },
         demo: { type: "boolean" },
         "no-csv-guard": { type: "boolean" },
+        name: { type: "string" },
+        dimensions: { type: "string" },
+        filter: { type: "string", multiple: true },
+        "filter-list": { type: "string", multiple: true },
+        "search-type": { type: "string" },
+        "aggregation-type": { type: "string" },
+        "data-state": { type: "string" },
+        "start-date": { type: "string" },
+        "end-date": { type: "string" },
       },
       strict: true,
     });
     const out = values.out as string;
+    const filters = values.filter?.map(parseFilter);
+    const filterLists = values["filter-list"]?.map(parseFilterList);
+    const slice = {
+      name: values.name,
+      dimensions: values.dimensions === "" ? [] : values.dimensions?.split(",").map((d) => d.trim()),
+      ...(filterLists ? { dimensionFilterGroups: [{ filters, filterLists }] } : { filters }),
+      searchType: values["search-type"],
+      aggregationType: values["aggregation-type"],
+      dataState: values["data-state"],
+      startDate: values["start-date"],
+      endDate: values["end-date"],
+    };
+    const days = Number(values.days);
+    const endOffset = Number(values["end-offset"]);
+    const custom = Object.values(slice).some((value) => value !== undefined);
     if (values.demo) {
+      if (custom) throw new UserError("--demo cannot be combined with custom slice flags");
       printSummary(runDemoExport(out, new Date(), cwd));
       return 0;
     }
+    const parsed = custom ? customExportSchema.safeParse({ ...slice, days, endOffset }) : undefined;
+    if (parsed && !parsed.success) {
+      throw new UserError(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
+    }
+    const outDir = custom ? resolveOutDir(cwd, out, true).rel : out;
     const creds = resolveCredentials({ env });
     const gsc = new GscClient({ getAccessToken: () => creds.getAccessToken() });
     let property = values.property || env.GSC_PROPERTY;
     if (!property) {
-      const m = readMeta(metaPath(path.resolve(cwd, out)));
+      const m = readMeta(metaPath(path.resolve(cwd, outDir)));
       if (m.mode === "own" && typeof m.property === "string") property = m.property;
     }
     if (!property) property = selectProperty(await gsc.listSites()).siteUrl;
-    const summary = await runExport({
-      gsc, property, days: Number(values.days), endOffset: Number(values["end-offset"]),
-      outDir: out, cwd, authId: creds.authId, csvGuard: !values["no-csv-guard"],
-    });
+    const options = { gsc, property, outDir, cwd, authId: creds.authId, csvGuard: !values["no-csv-guard"] };
+    const summary = parsed
+      ? await runCustomExport(options, parsed.data)
+      : await runExport({ ...options, days, endOffset });
     printSummary(summary);
     return 0;
   }

@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GscClient, MAX_ROW_LIMIT, API_BASE } from "../dist/gsc/api.js";
-import { computeRange, runExport, runDemoExport } from "../dist/export.js";
+import { computeRange, runExport, runCustomExport, runDemoExport } from "../dist/export.js";
 import { generateDemo } from "../dist/demo.js";
 import { readMeta } from "../dist/meta.js";
 import { json, mockFetch, tmp } from "./helpers.mjs";
@@ -100,24 +100,33 @@ test("export writes the three CSVs with exact columns, escaping, and a meta file
   assert.equal(s.total_clicks, 1234);
   const q = readFileSync(path.join(out, "gsc-queries.csv"), "utf8");
   assert.equal(q, `query,clicks,impressions,ctr,position\n"best, ""boots""",10,100,0.1,3.456\n'=cmd,1,50,0.02,9\n`);
-  assert.equal(readFileSync(path.join(out, "gsc-pages.csv"), "utf8").split("\n")[0], "page,clicks,impressions,ctr,position");
-  assert.equal(readFileSync(path.join(out, "gsc-query-page.csv"), "utf8").split("\n")[0], "query,page,clicks,impressions,ctr,position");
-  const meta = readMeta(path.join(out, "gsc-meta.json"));
-  assert.equal(meta.property, "sc-domain:a.com");
-  assert.equal(meta.date_from, "2026-09-07");
-  assert.equal(meta.date_to, "2026-12-05");
-  assert.equal(meta.data_state, "final");
-  assert.equal(meta.search_type, "web");
-  assert.equal(meta.row_limit, 25000);
-  assert.equal(meta.mode, "own");
-  assert.equal(meta.auth, "oauth");
-  assert.equal(meta.total_clicks, 1234);
-  assert.match(meta.tool, /^sensai-gsc@\d+\.\d+\.\d+/);
-  assert.equal(meta.retrieved_at, "2026-12-08T10:00:00.000Z");
-  assert.deepEqual(meta.row_counts, { "gsc-queries.csv": 2, "gsc-pages.csv": 1, "gsc-query-page.csv": 1 });
-  assert.equal(meta.permission_level, "siteOwner", "existing field kept");
-  assert.equal(meta.custom, "keep me");
-  assert.equal(meta.status, undefined, "stale demo status removed");
+  assert.equal(readFileSync(path.join(out, "gsc-pages.csv"), "utf8"), "page,clicks,impressions,ctr,position\nhttps://x.com/a,11,150,0.07,4\n");
+  assert.equal(readFileSync(path.join(out, "gsc-query-page.csv"), "utf8"), `query,page,clicks,impressions,ctr,position\n"best, ""boots""",https://x.com/a,10,100,0.1,3.456\n`);
+  assert.deepEqual(readdirSync(out).sort(), ["gsc-meta.json", "gsc-pages.csv", "gsc-queries.csv", "gsc-query-page.csv"]);
+  // Golden bytes: same field order, formatting, and retained check data as v0.1.0.
+  const rawMeta = readFileSync(path.join(out, "gsc-meta.json"), "utf8");
+  assert.equal(rawMeta.replace(/sensai-gsc@\d+\.\d+\.\d+/, "sensai-gsc@VERSION"), `{
+  "permission_level": "siteOwner",
+  "checked_at": "2026-12-01T00:00:00Z",
+  "custom": "keep me",
+  "property": "sc-domain:a.com",
+  "date_from": "2026-09-07",
+  "date_to": "2026-12-05",
+  "data_state": "final",
+  "search_type": "web",
+  "retrieved_at": "2026-12-08T10:00:00.000Z",
+  "tool": "sensai-gsc@VERSION",
+  "row_limit": 25000,
+  "mode": "own",
+  "auth": "oauth",
+  "total_clicks": 1234,
+  "row_counts": {
+    "gsc-queries.csv": 2,
+    "gsc-pages.csv": 1,
+    "gsc-query-page.csv": 1
+  }
+}
+`);
   // every request: web, final, same dates, POST only
   for (const c of f.calls) {
     const b = JSON.parse(c.body);
@@ -126,6 +135,24 @@ test("export writes the three CSVs with exact columns, escaping, and a meta file
     assert.equal(c.method, "POST");
   }
   assert.equal(JSON.parse(f.calls[0].body).dimensions, undefined, "first request is the dimensionless total");
+});
+
+test("custom export preserves existing files and cleans up when a later page fails", async () => {
+  const dir = tmp();
+  writeFileSync(path.join(dir, "slice.csv"), "previous CSV");
+  writeFileSync(path.join(dir, "slice.meta.json"), "previous metadata");
+  const f = mockFetch((c) => {
+    const b = JSON.parse(c.body);
+    if (b.startRow === 2) return json({ error: { message: "page failed" } }, 400);
+    const row = { clicks: 1, impressions: 2, ctr: 0.5, position: 1 };
+    return json({ rows: b.dimensions ? [{ keys: ["1"], ...row }, { keys: ["2"], ...row }] : [row] });
+  });
+  await assert.rejects(runCustomExport({ gsc: client(f), property: "sc-domain:a.com", outDir: ".", cwd: dir, authId: "oauth", pageSize: 2 }, { name: "slice", dimensions: ["page"] }), /page failed/);
+  assert.equal(JSON.parse(f.calls[0].body).aggregationType, "byPage", "totals retain page aggregation when grouping by page");
+  assert.equal(JSON.parse(f.calls[1].body).aggregationType, undefined, "data request keeps auto aggregation");
+  assert.deepEqual(readdirSync(dir).sort(), ["slice.csv", "slice.meta.json"]);
+  assert.equal(readFileSync(path.join(dir, "slice.csv"), "utf8"), "previous CSV");
+  assert.equal(readFileSync(path.join(dir, "slice.meta.json"), "utf8"), "previous metadata");
 });
 
 test("demo data: deterministic, >= 200 query rows, internally consistent, clearly fake", () => {
@@ -174,13 +201,17 @@ test("READ-ONLY BY CONSTRUCTION: no write verbs, no write endpoints, one scope, 
     assert.doesNotMatch(t, /PRIVATE KEY-----\s*\n?[A-Za-z0-9+/]{20,}/, `${f} embeds a key`);
   }
   // Search Console API calls exist only in gsc/api.ts, and only these methods are used
-  const apiUsers = all.filter(({ t }) => t.includes("googleapis.com/webmasters")).map(({ f }) => path.basename(f));
+  const apiUsers = all.filter(({ t }) => /(?:googleapis\.com\/webmasters|searchconsole\.googleapis\.com)/.test(t)).map(({ f }) => path.basename(f));
   assert.deepEqual(apiUsers, ["api.ts"]);
   const api = all.find(({ f }) => f.endsWith("api.ts")).t;
-  assert.deepEqual([...api.matchAll(/this\.request<[^>]*>\(\s*"(GET|POST)",\s*`([^`]+)`/g)].map((m) => `${m[1]} ${m[2].replace(/\$\{API_BASE\}/, "")}`).sort(), [
+  const requests = [...api.matchAll(/this\.request<[^>]*>\(\s*"(GET|POST)",\s*`([^`]+)`/g)].map((m) => `${m[1]} ${m[2].replace(/\$\{API_BASE\}/, "")}`).sort();
+  assert.equal([...api.matchAll(/this\.request[<(]/g)].length, requests.length, "all requests must match the allowlist");
+  assert.deepEqual(requests, [
     "GET /sites",
     "GET /sites/${encodeURIComponent(site)}/sitemaps",
+    "GET /sites/${encodeURIComponent(site)}/sitemaps/${encodeURIComponent(feedpath)}",
     "POST /sites/${encodeURIComponent(site)}/searchAnalytics/query",
+    "POST https://searchconsole.googleapis.com/v1/urlInspection/index:inspect",
   ]);
   const scopes = all.flatMap(({ t }) => [...t.matchAll(/googleapis\.com\/auth\/[a-z.]+/g)].map((m) => m[0]));
   assert.deepEqual([...new Set(scopes)], ["googleapis.com/auth/webmasters.readonly"]);
