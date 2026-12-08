@@ -10,6 +10,8 @@ npx @sensaiio/gsc export         # 90 days of queries and pages -> CSV + gsc-met
 
 Open source (MIT), by [SensAI Academy](https://sensai.io). Built for the SensAI Global course, free for everyone.
 
+[Homepage](https://sensai.io/gsc/) | [Privacy](https://sensai.io/gsc/privacy/) | [Security](SECURITY.md) | [Changelog](CHANGELOG.md)
+
 ## Why
 
 - **Read-only by construction.** The only OAuth scope is `https://www.googleapis.com/auth/webmasters.readonly`, and the code contains no call to any Search Console write endpoint: no sitemap submit or delete, no add or delete site. The HTTP layer is a single small file with three operations (`sites.list`, `sitemaps.list`, `searchanalytics.query`), and a unit test fails if anything else appears. An agent connected to this tool cannot change your Search Console, even if it is tricked into trying.
@@ -88,27 +90,27 @@ Sign in once in a terminal (`npx @sensaiio/gsc auth login`); the MCP server reus
 **Claude Code**
 
 ```bash
-claude mcp add --transport stdio sensai-gsc -- npx -y @sensaiio/gsc
+claude mcp add gsc -- npx -y @sensaiio/gsc
 ```
 
-Add `--scope project` to share it through `.mcp.json`, or `--scope user` for all projects. Check with `claude mcp get sensai-gsc` or `/mcp`.
+Add `--scope project` to share it through `.mcp.json`, or `--scope user` for all projects. Check with `claude mcp get gsc` or `/mcp`.
 
 **Codex** (`~/.codex/config.toml`, or `.codex/config.toml` in a trusted project)
 
 ```toml
-[mcp_servers.sensai-gsc]
+[mcp_servers.gsc]
 command = "npx"
 args = ["-y", "@sensaiio/gsc"]
 ```
 
-or `codex mcp add sensai-gsc -- npx -y @sensaiio/gsc`.
+or `codex mcp add gsc -- npx -y @sensaiio/gsc`.
 
 **Any other MCP client** (Claude Desktop, Cursor, ...)
 
 ```json
 {
   "mcpServers": {
-    "sensai-gsc": { "command": "npx", "args": ["-y", "@sensaiio/gsc"] }
+    "gsc": { "command": "npx", "args": ["-y", "@sensaiio/gsc"] }
   }
 }
 ```
@@ -175,6 +177,10 @@ The file is written with mode 600 on macOS and Linux. Override the folder with `
 - **No shell:** child processes (opening the browser, `git` checks) use argument arrays, never shell strings.
 - **Prompt injection:** query text is untrusted. It is returned as clearly marked data, and the only way for it to do harm would be to change something, which this tool cannot do.
 - Report problems privately: see [SECURITY.md](SECURITY.md).
+
+## Privacy
+
+No analytics, no telemetry, no tracking: the tool talks only to Google (OAuth and the Search Console API), and your data stays on your machine. The login is the only thing stored, in `gsc-token.json` (see above). Full policy: https://sensai.io/gsc/privacy/
 
 ## "Google hasn't verified this app"
 
