@@ -73,7 +73,13 @@ export async function runCheck(o: CheckOptions): Promise<number> {
       for (const s of sites) o.log(`    ${s.siteUrl}  (${s.permissionLevel})`);
       o.log("");
     }
-    const chosen = selectProperty(sites, o.property || o.env.GSC_PROPERTY);
+    const preferred = o.property || o.env.GSC_PROPERTY;
+    const example = sites[0];
+    if (!preferred && sites.length > 1 && example) {
+      o.log(`  INFO  several properties: pass --property <name> or set GSC_PROPERTY for export (e.g. GSC_PROPERTY=${example.siteUrl} in .env)`);
+      return failed;
+    }
+    const chosen = selectProperty(sites, preferred);
     if (chosen.permissionLevel !== "siteRestrictedUser") {
       warn(`permission is ${chosen.permissionLevel} - Restricted is enough for read-only use`);
     }
@@ -88,7 +94,8 @@ export async function runCheck(o: CheckOptions): Promise<number> {
       demo_notice: undefined,
     });
     ok(`wrote ${path.join(o.outDir, "gsc-meta.json")}`);
-    o.log(`\nAll good. Property: ${chosen.siteUrl}`);
+    if (sites.length > 1) ok(`property is readable: ${chosen.siteUrl}`);
+    else o.log(`\nAll good. Property: ${chosen.siteUrl}`);
   } catch (e) {
     const d = describeError(e);
     fail(d.message, d.fix);

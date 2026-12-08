@@ -32,7 +32,7 @@ npx @sensaiio/gsc export --days 90
 
 > **Before the SensAI client is bundled (pre-release builds):** `auth login` needs an OAuth client. Pass your own Google *Desktop app* client JSON with `--client-secret /full/path/client.json`, or set `SENSAI_GSC_CLIENT_ID` and `SENSAI_GSC_CLIENT_SECRET`. Service-account mode needs none of this.
 
-`check` lists the properties you can read (unverified properties are skipped), picks yours, and writes `data/gsc-meta.json`. If you have several properties, choose one with `--property sc-domain:example.com` or `GSC_PROPERTY=...`.
+`check` lists the properties you can read (unverified properties are skipped). If there's only one, or you select a readable property with `--property sc-domain:example.com` or `GSC_PROPERTY=...`, `check` confirms it and writes `data/gsc-meta.json`. If there are several and you don't select one, `check` succeeds with an `INFO` line explaining how to select one for export and leaves metadata untouched. An explicit selection that isn't readable fails.
 
 `export` writes into `data/` (change with `--out`):
 

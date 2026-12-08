@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { runSafetyChecks } from "../dist/safety.js";
 import { runCheck } from "../dist/check.js";
@@ -105,21 +105,51 @@ test("check (service account): picks the only property, writes meta, exit 0", po
   assert.ok(meta.checked_at);
   const out = lines.join("\n");
   assert.match(out, /OK .*private key in git history/);
+  assert.match(out, /All good\. Property: sc-domain:a\.com/);
   assert.doesNotMatch(out, /hidden\.com/);
   assert.doesNotMatch(out, /BEGIN PRIVATE KEY/);
 });
 
-test("check: several properties without a choice is a FAIL with a fix; GSC_PROPERTY resolves it", async () => {
+test("check: several readable properties are listed without requiring a choice", async () => {
   const dir = tmp();
   const { file } = writeServiceAccountKey(tmp("gsc-key-"));
-  const sites = [{ siteUrl: "sc-domain:a.com", permissionLevel: "siteOwner" }, { siteUrl: "sc-domain:b.com", permissionLevel: "siteFullUser" }];
+  const sites = [
+    { siteUrl: "sc-domain:a.com", permissionLevel: "siteOwner" },
+    { siteUrl: "sc-domain:b.com", permissionLevel: "siteFullUser" },
+    { siteUrl: "sc-domain:hidden.com", permissionLevel: "siteUnverifiedUser" },
+  ];
   const lines = [];
-  const failed = await runCheck({ cwd: dir, env: { GOOGLE_APPLICATION_CREDENTIALS: file }, outDir: "data", log: (l) => lines.push(l), fetchFn: sitesFetch(sites) });
-  assert.equal(failed, 1);
-  assert.match(lines.join("\n"), /FAIL  more than one property\n\s+Fix: choose one with --property/);
-  const ok = await runCheck({ cwd: dir, env: { GOOGLE_APPLICATION_CREDENTIALS: file, GSC_PROPERTY: "sc-domain:b.com" }, outDir: "data", log: () => {}, fetchFn: sitesFetch(sites) });
-  assert.equal(ok, 0);
-  assert.equal(readMeta(path.join(dir, "data", "gsc-meta.json")).property, "sc-domain:b.com");
+  const env = { GOOGLE_APPLICATION_CREDENTIALS: file };
+  const options = { cwd: dir, env, outDir: "data", log: (l) => lines.push(l), fetchFn: sitesFetch(sites) };
+  const meta = path.join(dir, "data", "gsc-meta.json");
+
+  assert.equal(await runCheck(options), 0);
+  const out = lines.join("\n");
+  assert.match(out, /Properties this account can read:\n\s+sc-domain:a\.com  \(siteOwner\)\n\s+sc-domain:b\.com  \(siteFullUser\)/);
+  assert.match(out, /INFO  several properties: pass --property <name> or set GSC_PROPERTY for export \(e\.g\. GSC_PROPERTY=sc-domain:a\.com in \.env\)/);
+  assert.doesNotMatch(out, /FAIL|hidden\.com/);
+  assert.equal(existsSync(meta), false);
+
+  const withEnv = { ...options, env: { ...env, GSC_PROPERTY: "sc-domain:b.com" } };
+  lines.length = 0;
+  assert.equal(await runCheck(withEnv), 0);
+  assert.match(lines.join("\n"), /OK    property is readable: sc-domain:b\.com/);
+  assert.equal(readMeta(meta).property, "sc-domain:b.com");
+
+  lines.length = 0;
+  assert.equal(await runCheck({ ...withEnv, property: "sc-domain:a.com" }), 0);
+  assert.match(lines.join("\n"), /OK    property is readable: sc-domain:a\.com/);
+  assert.equal(readMeta(meta).property, "sc-domain:a.com");
+
+  lines.length = 0;
+  assert.equal(await runCheck({ ...withEnv, property: "sc-domain:hidden.com" }), 1);
+  assert.match(lines.join("\n"), /FAIL  property not found: sc-domain:hidden\.com/);
+  assert.equal(readMeta(meta).property, "sc-domain:a.com");
+
+  const before = readFileSync(meta, "utf8");
+  lines.length = 0;
+  assert.equal(await runCheck(options), 0);
+  assert.equal(readFileSync(meta, "utf8"), before);
 });
 
 test("check: not signed in is a FAIL that says how to log in; --demo skips everything", async () => {

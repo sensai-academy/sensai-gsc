@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `sensai-gsc check` lists multiple readable properties without failing when none is selected, and confirms that an explicitly selected property is readable. Export selection is unchanged.
+
 ## 0.1.0 - 2026-12-08
 
 First release.
