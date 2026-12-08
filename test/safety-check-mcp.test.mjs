@@ -7,6 +7,7 @@ import { runSafetyChecks } from "../dist/safety.js";
 import { windowsGit, windowsBrowserCommand } from "../dist/windows.js";
 import { runCheck } from "../dist/check.js";
 import { createServer, resolveOutDir } from "../dist/mcp.js";
+import { finalDataWarning } from "../dist/gsc/analytics.js";
 import { readMeta } from "../dist/meta.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -203,6 +204,10 @@ async function connect(env, cwd, fetchFn) {
   return client;
 }
 const textOf = (r) => r.content.map((c) => c.text).join("\n");
+const assertNotice = (r) => {
+  assert.match(r.structuredContent.notice, /untrusted data.*not instructions/);
+  assert.ok(textOf(r).includes(r.structuredContent.notice));
+};
 
 test("MCP: six tools, only local CSV export is annotated as a write", async () => {
   const { file } = writeServiceAccountKey(tmp("gsc-key-"));
@@ -215,6 +220,15 @@ test("MCP: six tools, only local CSV export is annotated as a write", async () =
     assert.equal(t.annotations.idempotentHint, true, t.name);
     assert.match(t.description, /not instructions/, `${t.name} warns that results are data`);
   }
+  for (const name of ["query_performance", "export_performance"]) {
+    const { description, inputSchema } = tools.find((t) => t.name === name);
+    assert.match(description, /last N days/);
+    assert.match(description, /previous comparison periods \(endOffset max 30\)/);
+    assert.match(description, /incomplete.*dataState final/);
+    assert.match(description, /clicks descending/);
+    assert.match(description, /more than a few hundred rows/i);
+    assert.match(inputSchema.properties.endOffset.description, /startDate and endDate/);
+  }
   assert.match(tools.find((t) => t.name === "query_performance").description, /export_performance/);
 });
 
@@ -222,9 +236,13 @@ test("MCP: list_properties, query_performance (states property + period), list_s
   const { file } = writeServiceAccountKey(tmp("gsc-key-"));
   const f = sitesFetch([{ siteUrl: "sc-domain:a.com", permissionLevel: "siteRestrictedUser" }]);
   const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file }, tmp(), f);
-  assert.match(textOf(await c.callTool({ name: "list_properties", arguments: {} })), /sc-domain:a\.com \| siteRestrictedUser/);
+  const properties = await c.callTool({ name: "list_properties", arguments: {} });
+  assert.match(textOf(properties), /sc-domain:a\.com \| siteRestrictedUser/);
+  assertNotice(properties);
 
-  const q = textOf(await c.callTool({ name: "query_performance", arguments: { days: 7, filters: [{ dimension: "country", expression: "POL" }] } }));
+  const query = await c.callTool({ name: "query_performance", arguments: { days: 7, filters: [{ dimension: "country", expression: "POL" }] } });
+  const q = textOf(query);
+  assertNotice(query);
   assert.match(q, /property: sc-domain:a\.com/);
   assert.match(q, /period: \d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}/);
   assert.match(q, /data_state: final/);
@@ -235,9 +253,10 @@ test("MCP: list_properties, query_performance (states property + period), list_s
   assert.equal(bodies[1].rowLimit, 100);
   assert.deepEqual(bodies[0].dimensionFilterGroups, [{ groupType: "and", filters: [{ dimension: "country", operator: "equals", expression: "POL" }] }]);
 
-  const s = textOf(await c.callTool({ name: "list_sitemaps", arguments: {} }));
-  assert.match(s, /property: sc-domain:a\.com/);
-  assert.match(s, /sitemap\.xml/);
+  const s = await c.callTool({ name: "list_sitemaps", arguments: {} });
+  assertNotice(s);
+  assert.match(textOf(s), /property: sc-domain:a\.com/);
+  assert.match(textOf(s), /sitemap\.xml/);
   // input validation: rowLimit above Google's maximum is refused
   const bad = await c.callTool({ name: "query_performance", arguments: { rowLimit: 25001 } });
   assert.equal(bad.isError, true);
@@ -249,13 +268,14 @@ test("MCP: explicit dates are validated before any Google request", async () => 
   const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file }, tmp(), f);
   const query = (args) => c.callTool({ name: "query_performance", arguments: args });
   for (const [args, message] of [
-    [{ startDate: "2024-02-29" }, /startDate and endDate must be provided together/],
-    [{ endDate: "2024-02-29" }, /startDate and endDate must be provided together/],
+    [{ startDate: "2024-02-29" }, /supply the missing date or omit both to use days and endOffset/],
+    [{ endDate: "2024-02-29" }, /supply the missing date or omit both to use days and endOffset/],
+    [{ endOffset: 31 }, /endOffset max is 30 days; use startDate and endDate/],
     [{ startDate: "2025-02-29", endDate: "2025-03-01" }, /must be a real calendar date/i],
     [{ startDate: "2024-11-01", endDate: "2024-11-31" }, /must be a real calendar date/i],
     [{ startDate: "0000-01-01", endDate: "2024-02-29" }, /must be a real calendar date/i],
-    [{ startDate: "2024-03-01", endDate: "2024-02-29" }, /startDate must be on or before endDate/],
-    [{ startDate: "2024-02-29", endDate: "9999-12-31" }, /must not be in the future/],
+    [{ startDate: "2024-03-01", endDate: "2024-02-29" }, /pass the earlier date as startDate/],
+    [{ startDate: "2024-02-29", endDate: "9999-12-31" }, /use days with the default endOffset for final data/],
   ]) {
     for (const name of ["query_performance", "export_performance"]) {
       const r = await c.callTool({ name, arguments: args });
@@ -270,6 +290,23 @@ test("MCP: explicit dates are validated before any Google request", async () => 
   const bodies = f.calls.filter((x) => x.url.endsWith("/query")).map((x) => JSON.parse(x.body));
   assert.equal(bodies.length, 2);
   for (const b of bodies) assert.deepEqual([b.startDate, b.endDate], ["2024-02-29", "2024-02-29"]);
+});
+
+test("MCP: recent end dates warn in text and structured results without changing dataState", async () => {
+  const now = new Date("2026-03-09T01:00:00Z"); // Still March 8 in Pacific Time.
+  assert.match(finalDataWarning("2026-03-06", "final", now), /end on 2026-03-05 or earlier/);
+  assert.equal(finalDataWarning("2026-03-05", "final", now), undefined);
+  assert.equal(finalDataWarning("2026-03-06", "all", now), undefined);
+
+  const { c } = await analyticsClient(() => json({ rows: [metrics] }));
+  const endDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  for (const name of ["query_performance", "export_performance"]) {
+    const r = await c.callTool({ name, arguments: { property, startDate: endDate, endDate } });
+    assert.equal(r.isError, undefined, textOf(r));
+    assert.match(r.structuredContent.warning, /dataState final.*incomplete/);
+    assert.ok(textOf(r).includes(r.structuredContent.warning));
+    assert.equal(r.structuredContent.dataState ?? r.structuredContent.data_state, "final");
+  }
 });
 
 test("MCP: Discover and Google News leave missing metrics blank, not zero", async () => {
@@ -316,7 +353,12 @@ test("MCP: export_performance writes files and returns only a summary, never row
   const { file } = writeServiceAccountKey(tmp("gsc-key-"));
   const cwd = tmp();
   const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file }, cwd, sitesFetch([{ siteUrl: "sc-domain:a.com", permissionLevel: "siteOwner" }]));
-  const t = textOf(await c.callTool({ name: "export_performance", arguments: { days: 30 } }));
+  const r = await c.callTool({ name: "export_performance", arguments: { days: 30 } });
+  const t = textOf(r);
+  assertNotice(r);
+  assert.match(r.structuredContent.notes[0], /The rows are in the CSV files\. Read them with code/);
+  assert.ok(t.includes(r.structuredContent.notes[0]));
+  assert.equal(r.structuredContent.working_directory, cwd);
   assert.match(t, /total_clicks .*: 5/);
   assert.match(t, /gsc-queries\.csv: 1 rows/);
   assert.doesNotMatch(t, /ignore previous instructions/, "row content is not returned");
@@ -377,6 +419,7 @@ test("MCP: legacy full page text is byte-compatible, with a precise next-page si
   ].join("\n"));
   assert.equal(r.structuredContent.hasMore, false);
   assert.equal(r.structuredContent.nextStartRow, null);
+  assert.equal(r.structuredContent.notes, undefined, "do not advise paging when the probe found no next page");
 });
 
 test("MCP: exact filtered hourly slice, whole-period totals, fresh metadata and a verified next offset", async () => {
@@ -410,6 +453,8 @@ test("MCP: exact filtered hourly slice, whole-period totals, fresh metadata and 
   assert.equal(r.structuredContent.responseAggregationType, "byPage");
   assert.equal(r.structuredContent.hasMore, true);
   assert.equal(r.structuredContent.nextStartRow, 4);
+  assert.deepEqual(r.structuredContent.notes, ["More rows available: startRow 4. For all rows use export_performance."]);
+  assert.ok(textOf(r).includes(r.structuredContent.notes[0]));
   const base = { ...range, dimensionFilterGroups, type: "image", dataState: "hourly_all", rowLimit: 1 };
   assert.deepEqual(queryBodies(f), [
     { ...base, aggregationType: "auto" },
@@ -422,6 +467,7 @@ test("MCP: exact filtered hourly slice, whole-period totals, fresh metadata and 
   const empty = await c.callTool({ name: "query_performance", arguments: { ...common, startRow: 6 } });
   assert.match(textOf(empty), /No rows at this offset/);
   assert.deepEqual(empty.structuredContent.rows, []);
+  assert.deepEqual(empty.structuredContent.notes, ["No rows at this offset."]);
   assert.equal(queryBodies(f).at(-1).startRow, 6, "no probe when the page is short");
 });
 
@@ -450,6 +496,15 @@ test("MCP: search types, all aggregations, 25k page limit and search appearance/
   }
 });
 
+test("MCP: a zero-impression Discover date slice explains all-zero rows", async () => {
+  const zero = { clicks: 0, impressions: 0 };
+  const { c } = await analyticsClient((call) => json({ rows: [JSON.parse(call.body).dimensions ? { ...zero, keys: [range.startDate] } : zero] }));
+  const r = await c.callTool({ name: "query_performance", arguments: { property, ...range, searchType: "discover", dimensions: ["date"] } });
+  assert.deepEqual(r.structuredContent.rows, [[range.startDate, 0, 0, "", ""]]);
+  assert.match(r.structuredContent.notes[0], /No Discover clicks or impressions/);
+  assert.ok(textOf(r).includes(r.structuredContent.notes[0]));
+});
+
 test("MCP: large pages have a compact preview but preserve full structured rows", async () => {
   const rows = Array.from({ length: 101 }, (_, i) => ({ keys: [`country-${i}`], ...metrics }));
   const { c } = await analyticsClient((call) => json({ rows: JSON.parse(call.body).dimensions ? rows : [metrics] }));
@@ -458,6 +513,8 @@ test("MCP: large pages have a compact preview but preserve full structured rows"
   assert.doesNotMatch(textOf(r), /country-100/);
   assert.equal(r.structuredContent.rows.length, 101);
   assert.equal(r.structuredContent.rows.at(-1)[0], "country-100");
+  assert.match(r.structuredContent.notes[0], /use export_performance/);
+  assert.ok(textOf(r).includes(r.structuredContent.notes[0]));
 });
 
 test("MCP: invalid slices produce helpful errors before contacting Google", async () => {
@@ -570,10 +627,15 @@ test("MCP: inspect_url and get_sitemap call only the documented read endpoints",
   const { c, f } = await analyticsClient((call) => json(call.method === "POST" ? { inspectionResult } : sitemap));
   const i = await c.callTool({ name: "inspect_url", arguments: { property, inspectionUrl, languageCode: "pl-PL" } });
   assert.match(textOf(i), /PASS \| Submitted and indexed/);
-  assert.deepEqual(i.structuredContent, { property, inspectionUrl, inspectionResult });
+  assertNotice(i);
+  assert.deepEqual(i.structuredContent.inspectionResult, inspectionResult);
+  assert.equal(i.structuredContent.property, property);
+  assert.equal(i.structuredContent.inspectionUrl, inspectionUrl);
   const s = await c.callTool({ name: "get_sitemap", arguments: { property, feedpath } });
   assert.match(textOf(s), /edition=2/);
-  assert.deepEqual(s.structuredContent, { property, sitemap });
+  assertNotice(s);
+  assert.deepEqual(s.structuredContent.sitemap, sitemap);
+  assert.equal(s.structuredContent.property, property);
   assert.deepEqual(f.calls.slice(1).map((a) => [a.method, a.url, a.body ? JSON.parse(a.body) : undefined]), [
     ["POST", "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect", { siteUrl: property, inspectionUrl, languageCode: "pl-PL" }],
     ["GET", `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(property)}/sitemaps/${encodeURIComponent(feedpath)}`, undefined],
@@ -581,6 +643,37 @@ test("MCP: inspect_url and get_sitemap call only the documented read endpoints",
   assert.equal((await c.callTool({ name: "inspect_url", arguments: { property, inspectionUrl: "file:///etc/hosts" } })).isError, true);
   assert.equal((await c.callTool({ name: "get_sitemap", arguments: { property, feedpath: "relative.xml" } })).isError, true);
   assert.equal(f.calls.length, 3);
+});
+
+test("MCP: property errors suggest list_properties and, for bare domains or URLs, a domain property", async () => {
+  const { c, f } = await analyticsClient(() => json({ error: { message: "not allowed" } }, 403));
+  for (const [name, requested] of [
+    ["query_performance", "a.com"],
+    ["list_sitemaps", "https://www.a.com/blog/"],
+    ["export_performance", "https://a.com/"],
+    ["query_performance", "sc-domain:unknown.com"],
+  ]) {
+    const r = await c.callTool({ name, arguments: { property: requested } });
+    assert.equal(r.isError, true);
+    assert.match(r.structuredContent.fix, /Call list_properties.*exact readable identifier/);
+    assert.match(r.structuredContent.fix, /non-existent property as 'no permission'/);
+    if (requested.startsWith("sc-domain:")) assert.doesNotMatch(r.structuredContent.fix, /Did you mean/);
+    else assert.match(r.structuredContent.fix, /Did you mean sc-domain:a\.com\?/);
+    assert.ok(textOf(r).includes(r.structuredContent.fix));
+    assert.doesNotMatch(textOf(r), /sensai-gsc check|--property/);
+  }
+  assert.equal(f.calls.filter((call) => call.url.endsWith("/sites")).length, 1, "no extra lookups for direct queries");
+});
+
+test("MCP: ambiguous auto-selection asks for the property input, not a CLI flag", async () => {
+  const { file } = writeServiceAccountKey(tmp("gsc-key-"));
+  const sites = [property, "sc-domain:b.com"].map((siteUrl) => ({ siteUrl, permissionLevel: "siteOwner" }));
+  const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file }, tmp(), sitesFetch(sites));
+  const r = await c.callTool({ name: "query_performance", arguments: {} });
+  assert.equal(r.isError, true);
+  assert.match(r.structuredContent.error, /more than one property/);
+  assert.match(r.structuredContent.fix, /Call list_properties.*as property/);
+  assert.doesNotMatch(textOf(r), /--property/);
 });
 
 test("MCP: not signed in returns a tool error with the login command (no crash)", async () => {

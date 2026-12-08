@@ -7,6 +7,7 @@
  */
 import { UserError } from "../errors.js";
 import { withFetchTimeout } from "../fetch-timeout.js";
+import { PropertyError } from "../property.js";
 import type { FetchFn } from "../auth/service-account.js";
 
 export const API_BASE = "https://www.googleapis.com/webmasters/v3";
@@ -90,7 +91,7 @@ function apiError(status: number, message: string): UserError {
   }
   if (status === 401) return new UserError(`Google rejected the credentials (${message})`, "run `sensai-gsc auth login` again");
   if (status === 403) {
-    return new UserError(
+    return new PropertyError(
       `no permission for this property (${message})`,
       "check the property name with `sensai-gsc check`, and that this account is added in Search Console (Settings -> Users and permissions)",
     );

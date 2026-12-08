@@ -70,6 +70,8 @@ command = "npx"
 args = ["-y", "@sensaiio/gsc"]
 ```
 
+For unattended use, see [headless export approval](#approve-exports-in-headless-mcp-clients).
+
 ### Claude Desktop, Cursor, or another MCP client
 
 ```json
@@ -93,7 +95,7 @@ Approve only the tools your job needs. The server still needs write access to it
 
 ## MCP tools reference
 
-All tools are read-only toward Google. Only `export_performance` advertises `readOnlyHint: false`: it writes or replaces local files, and clients may ask for approval. Successful calls return text in `content` and machine-readable data in `structuredContent` (fields below). Errors set `isError: true` and return a text message, sometimes with a fix.
+All tools are read-only toward Google. Only `export_performance` advertises `readOnlyHint: false`: it writes or replaces local files, and clients may ask for approval. Successful calls return text in `content` and machine-readable data in `structuredContent` (fields below), including an untrusted-data `notice` and `notes` when follow-up guidance applies. Errors set `isError: true` and return a text message; tool runtime errors also return structured `error` and, when available, `fix` fields.
 
 ### `list_properties`
 
@@ -123,7 +125,7 @@ Returns a Markdown table preview and whole-period clicks and impressions. Google
 | `responseAggregationType`, `metadata` | Present if returned by Google. `metadata` can identify the first incomplete date (`first_incomplete_date`) or hour (`first_incomplete_hour`). |
 | `columns`, `rows` | Column names and the full page as arrays in that order: requested dimensions, then `clicks`, `impressions`, `ctr`, `position`. |
 | `totals` | Whole-period `{clicks, impressions, ctr, position}` for the same filters and aggregation, from a separate ungrouped request. |
-| `rowLimit`, `startRow`, `hasMore`, `nextStartRow` | Page parameters and verified pagination. If `hasMore` is `true`, repeat the same request with `startRow` set to `nextStartRow`; otherwise `nextStartRow` is `null`. Use fixed dates if paging across a day boundary. |
+| `rowLimit`, `startRow`, `hasMore`, `nextStartRow` | Page parameters and verified pagination. If `hasMore` is `true`, export for all available rows or repeat the same request with `startRow` set to `nextStartRow`; otherwise `nextStartRow` is `null`. Use fixed dates if paging across a day boundary. |
 
 ### `export_performance`
 
@@ -144,7 +146,7 @@ Accepts the [shared analytics inputs](#shared-analytics-inputs) plus:
 
 Omit `name` and slice inputs other than `property`, `days`, and `endOffset` to write the [original course files](#output-files-and-metadata). Supplying any other analytics input (even `dimensions: ["query"]` or `searchType: "web"`), or `name`, writes `<name>.csv` and `<name>.meta.json` instead. Matching files are replaced.
 
-Pages through the rows Google makes available. Returns a text summary and structured `property`, `mode`, `date_from`, `date_to`, `data_state`, `search_type`, `total_clicks`, `out_dir`, `files` (filename → `{path, rows}`), and `meta_path`. A custom export also returns the fields in its [metadata JSON](#custom-exports); its top-level `rows` is a count, not the data. Paths are relative to the server's working directory (shown in the text summary). No CSV records are sent to the client.
+Pages through the rows Google makes available. Returns a text summary and structured `property`, `mode`, `date_from`, `date_to`, `data_state`, `search_type`, `total_clicks`, `out_dir`, `files` (filename → `{path, rows}`), and `meta_path`. A custom export also returns the fields in its [metadata JSON](#custom-exports); its top-level `rows` is a count, not the data. Paths are relative to the server's `working_directory` (also shown in the text summary). Read the files directly with code or a spreadsheet; no CSV records are sent to the client.
 
 ### `list_sitemaps`
 
@@ -220,7 +222,7 @@ See Google's [Search Analytics request reference](https://developers.google.com/
 
 - Google interprets report dates in Pacific Time (`America/Los_Angeles`); both ends are inclusive. For “last N days,” prefer `days: N` and leave `endOffset` at `3` unless the user needs a different end date. For previous-period comparisons, pass both `startDate` and `endDate` for each window: `endOffset` cannot go past `30`. Don't use future explicit dates.
 - Relative requests retain the course behavior: calculate dates from today's **UTC** date, then send them as Pacific reporting dates. Around UTC midnight a relative range ending at `endOffset: 0` can land a day ahead of Pacific today; use explicit dates if that matters.
-- Final data is typically delayed 2–3 days. If a requested range ends more recently, it can extend past the last available finalized date even though the response or export still says `final`. Don't interpret missing trailing days as zero. If the user needs fresh data, use `all` or `hourly_all` as appropriate and check `metadata` for incomplete dates/hours when provided. Google generally retains about **16 months**; older dates may return no data. The 500-day limit is for relative ranges, not a guarantee of available history.
+- Final data is typically delayed 2–3 days. Query and export results with `dataState: "final"` include a `warning` when the end date is less than 3 days old in Pacific Time. Such a range can extend past the last available finalized date; don't interpret missing trailing days as zero. If the user needs fresh data, use `all` or `hourly_all` as appropriate and check `metadata` for incomplete dates/hours when provided. Google generally retains about **16 months**; older dates may return no data. The 500-day limit is for relative ranges, not a guarantee of available history.
 - Google caps requests at **25,000 rows** and [exposes at most about 50,000 rows per day per search type](https://developers.google.com/webmaster-tools/v1/how-tos/all-your-data#data_limits). It can omit lower-ranked rows and does not expose anonymized query strings. Paging or exporting cannot recover data Google does not return.
 - Whole-period totals can exceed sums of grouped rows. Treat missing metrics as unavailable: table/CSV cells are empty, and a totals row with an omitted metric becomes `null` for that metric. If no totals row is returned the total fields are `0`.
 - Prefer exporting once a slice needs more than a few hundred rows. Each exported dataset has a safety limit of **250,000 rows or 100 pages**; if it is exceeded the export fails instead of publishing a silently truncated dataset. Retry with shorter dates or narrower filters.
@@ -287,7 +289,7 @@ The default export (including `export --demo`) writes these file names and colum
 | `date_from`, `date_to` | Strings: inclusive reporting dates (`YYYY-MM-DD`). |
 | `data_state`, `search_type` | Strings: `final` and `web` for the course export. |
 | `retrieved_at`, `checked_at` | UTC ISO timestamps for export and access lookup; `checked_at` is `null` in demo export. |
-| `tool`, `row_limit` | Tool/version string, e.g. `sensai-gsc@0.2.0`; numeric page size, `25000`. |
+| `tool`, `row_limit` | Tool/version string, e.g. `sensai-gsc@0.2.1`; numeric page size, `25000`. |
 | `mode`, `auth` | `mode` is `own` or `demo`; `auth` is `oauth`, `service_account`, or `null` in demo export. |
 | `permission_level` | Search Console permission string for the exported property, or `null` in demo export. |
 | `total_clicks` | Number or `null`: whole-period clicks from a separate query without dimensions, or synthetic clicks in demo mode. |
