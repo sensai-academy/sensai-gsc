@@ -4,7 +4,7 @@
 
 **Free, read-only Google Search Console for AI agents, with one-command login, MCP tools, and CSV export.**
 
-[![npm version](https://img.shields.io/npm/v/@sensaiio/gsc)](https://www.npmjs.com/package/@sensaiio/gsc) [![CI](https://github.com/sensai-academy/sensai-gsc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sensai-academy/sensai-gsc/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![npm version](https://img.shields.io/npm/v/@sensaiio/gsc)](https://www.npmjs.com/package/@sensaiio/gsc) [![CI](https://github.com/sensai-academy/sensai-gsc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sensai-academy/sensai-gsc/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![Glama](https://glama.ai/mcp/servers/sensai-academy/sensai-gsc/badge)](https://glama.ai/mcp/servers/sensai-academy/sensai-gsc)
 
 [SensAI Academy](https://sensai.io/en/) · [Product home](https://sensai.io/gsc/) · [Privacy policy](https://sensai.io/gsc/privacy/) · [Changelog](CHANGELOG.md)
 
@@ -90,10 +90,10 @@ For clients with an `env` section, set `GSC_PROPERTY` there to default to a prop
 
 `export_performance` writes or replaces local files (`readOnlyHint: false`), even though it cannot write to Google. If no one is present to approve the tool, configure the permission before starting an unattended job that is meant to export:
 
-- **Codex:** `codex exec` with `approval_policy = "never"` refuses an export if it still requires approval. To pre-approve only this tool, add `[mcp_servers.gsc.tools.export_performance]` with `approval_mode = "approve"` to your [Codex configuration](https://developers.openai.com/codex/config-reference). To pre-approve all tools on this server, set `default_tools_approval_mode = "approve"` in `[mcp_servers.gsc]` (or pass `-c 'mcp_servers.gsc.default_tools_approval_mode="approve"'` to `codex exec`).
-- **Claude Code:** with `claude -p`, use `--allowedTools mcp__gsc__export_performance` to allow just the export tool without a prompt, or `--allowedTools 'mcp__gsc__*'` for all GSC tools. Replace `gsc` in either client's config if you registered a different server name.
+- **Codex:** `codex exec` with `approval_policy = "never"` refuses an export if it still requires approval. To pre-approve only this tool, add `[mcp_servers.gsc.tools.export_performance]` with `approval_mode = "approve"` to your [Codex configuration](https://developers.openai.com/codex/config-reference).
+- **Claude Code:** with `claude -p`, use `--allowedTools mcp__gsc__export_performance` to allow just the export tool without a prompt. Replace `gsc` in either client's config if you registered a different server name.
 
-Approve only the tools your job needs. The server still needs write access to its output folder; tool approval does not grant filesystem access.
+Approve only the tools your job needs. Server-wide approval (Codex `default_tools_approval_mode = "approve"`) or wildcards such as `mcp__gsc__*` are not recommended. The server still needs write access to its output folder; tool approval does not grant filesystem access.
 
 ## MCP tools reference
 
