@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.sensai-academy/sensai-gsc",
+  "title": "SensAI · Google Search Console",
+  "description": "Free read-only Google Search Console MCP server and CLI for AI agents, by SensAI.",
+  "websiteUrl": "https://sensai.io/gsc/",
+  "repository": {
+    "url": "https://github.com/sensai-academy/sensai-gsc",
+    "source": "github"
+  },
+  "version": "0.2.2",
+  "icons": [
+    {
+      "src": "https://sensai.io/new/assets/favicon.svg",
+      "mimeType": "image/svg+xml"
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@sensaiio/gsc",
+      "version": "0.2.2",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2 - 2026-12-08
+
+- Package homepage now points to the product page, https://sensai.io/gsc/.
+- Added MCP Registry metadata (`mcpName` in package.json and `server.json`) and Glama metadata (`glama.json`).
+- No code or tool changes.
+
 ## 0.2.1 - 2026-12-08
 
 - Include the untrusted-data notice, export guidance, and CSV reading instructions in MCP structured results as well as text.
