@@ -76,7 +76,11 @@ export async function runCheck(o: CheckOptions): Promise<number> {
     const preferred = o.property || o.env.GSC_PROPERTY;
     const example = sites[0];
     if (!preferred && sites.length > 1 && example) {
-      o.log(`  INFO  several properties: pass --property <name> or set GSC_PROPERTY for export (e.g. GSC_PROPERTY=${example.siteUrl} in .env)`);
+      const name = example.siteUrl;
+      const arg = /^[a-z0-9._:/-]+$/i.test(name) ? name : `'${name.replaceAll("'", "'\\''")}'`;
+      o.log("  INFO  several properties: choose one for export");
+      o.log(`        Next: sensai-gsc check --property ${arg}`);
+      o.log(`        Or set GSC_PROPERTY=${name} in .env`);
       return failed;
     }
     const chosen = selectProperty(sites, preferred);

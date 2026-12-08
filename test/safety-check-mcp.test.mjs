@@ -126,7 +126,7 @@ test("check: several readable properties are listed without requiring a choice",
   assert.equal(await runCheck(options), 0);
   const out = lines.join("\n");
   assert.match(out, /Properties this account can read:\n\s+sc-domain:a\.com  \(siteOwner\)\n\s+sc-domain:b\.com  \(siteFullUser\)/);
-  assert.match(out, /INFO  several properties: pass --property <name> or set GSC_PROPERTY for export \(e\.g\. GSC_PROPERTY=sc-domain:a\.com in \.env\)/);
+  assert.match(out, /INFO  several properties: choose one for export\n\s+Next: sensai-gsc check --property sc-domain:a\.com\n\s+Or set GSC_PROPERTY=sc-domain:a\.com in \.env/);
   assert.doesNotMatch(out, /FAIL|hidden\.com/);
   assert.equal(existsSync(meta), false);
 
@@ -148,7 +148,9 @@ test("check: several readable properties are listed without requiring a choice",
 
   const before = readFileSync(meta, "utf8");
   lines.length = 0;
-  assert.equal(await runCheck(options), 0);
+  const prefix = { siteUrl: "https://a.com/shop&sale/", permissionLevel: "siteOwner" };
+  assert.equal(await runCheck({ ...options, fetchFn: sitesFetch([prefix, ...sites]) }), 0);
+  assert.ok(lines.includes("        Next: sensai-gsc check --property 'https://a.com/shop&sale/'"));
   assert.equal(readFileSync(meta, "utf8"), before);
 });
 
