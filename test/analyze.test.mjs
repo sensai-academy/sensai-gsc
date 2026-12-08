@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, linkSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { analyzeExport, analyzeSchema } from "../dist/analyze.js";
 import { createServer } from "../dist/mcp.js";
 import { json, mockFetch, tmp, writeServiceAccountKey } from "./helpers.mjs";
 
@@ -109,6 +110,17 @@ test("analyze_export: empty/missing metrics are distinct and the MCP table cap i
   const empty = await analyze({ file, filters: [{ column: "impressions", op: "gt", value: 60 }] });
   assert.deepEqual(empty.structuredContent.rows, [[0, 0]]);
   assert.equal(empty.structuredContent.current.rows_matched, 0);
+});
+
+test("analyze_export: accepts a canonical export path when cwd has a filesystem alias", async (t) => {
+  const { cwd, exported } = await runClient(t);
+  const file = await exported();
+  const alias = path.join(tmp(), "alternate-root");
+  const root = realpathSync(cwd);
+  symlinkSync(root, alias, process.platform === "win32" ? "junction" : "dir");
+  const run = (requested) => analyzeExport(alias, analyzeSchema.parse({ file: requested }));
+  assert.deepEqual(run(file), run(path.join(root, file)));
+  assert.deepEqual(run(file), run(path.join(alias, file)));
 });
 
 test("analyze_export: refuses arbitrary, outside, malformed, symlinked and hardlinked files", async (t) => {

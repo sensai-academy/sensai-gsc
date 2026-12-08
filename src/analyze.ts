@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { UserError } from "./errors.js";
@@ -104,8 +104,13 @@ function* csvRecords(csv: string, width: number): Generator<string[]> {
 
 function openExport(cwd: string, requested: string) {
   if (requested.startsWith("~") || requested.includes("\0")) throw new UserError("Use an export CSV path inside the working directory");
-  const file = path.resolve(cwd, requested);
-  const { abs, rel } = resolveOutDir(cwd, path.dirname(file), true);
+  const root = realpathSync(cwd);
+  const fromCwd = path.relative(cwd, path.resolve(cwd, requested));
+  const outside = fromCwd === ".." || fromCwd.startsWith(`..${path.sep}`) || path.isAbsolute(fromCwd);
+  // Windows launchers may give cwd a short (8.3) name. Accept paths under either spelling of
+  // the trusted root, but still refuse symlinks below it and reject other directories.
+  const file = outside ? path.resolve(cwd, requested) : path.resolve(root, fromCwd);
+  const { abs, rel } = resolveOutDir(root, path.dirname(file), true);
   // Prevent alternate Windows data streams or names with special Win32 normalization.
   if (process.platform === "win32" && rel !== "." && rel.split(path.sep).some((part) => /:|[. ]$/.test(part))) {
     throw new UserError("Use a normal export path inside the working directory");
@@ -118,13 +123,13 @@ function openExport(cwd: string, requested: string) {
   const metaName = legacy ? "gsc-meta.json" : `${name.slice(0, -4)}.meta.json`;
   const fail = () => new UserError(`Missing or invalid export provenance for ${name}`, "Use a CSV and its unchanged metadata from export_performance.");
   let meta: z.output<typeof metadata>;
-  try { meta = metadata.parse(JSON.parse(readExportFile(cwd, abs, metaName, 1024 * 1024))); }
+  try { meta = metadata.parse(JSON.parse(readExportFile(root, abs, metaName, 1024 * 1024))); }
   catch { throw fail(); }
   if (!Object.hasOwn(meta.row_counts, name) || meta.date_from > meta.date_to) throw fail();
   const dims = legacy ? courseDimensions[name as keyof typeof courseDimensions] : meta.dimensions;
   if (!dims || new Set(dims).size !== dims.length) throw fail();
   const columns: string[] = [...dims, ...metricColumns];
-  const rows = csvRecords(readExportFile(cwd, abs, name, 64 * 1024 * 1024), columns.length);
+  const rows = csvRecords(readExportFile(root, abs, name, 64 * 1024 * 1024), columns.length);
   if (JSON.stringify(rows.next().value) !== JSON.stringify(columns)) throw new UserError(`Unexpected columns in ${name}; use the unchanged export CSV.`);
   return { file: path.join(rel, name), meta, columns, rows, rowCount: meta.row_counts[name]! };
 }
