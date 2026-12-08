@@ -76,8 +76,8 @@ try {
       assert.equal(analysis.structuredContent.current.rows_read, meta.row_counts["gsc-queries.csv"]);
       assert.equal(analysis.structuredContent.current.mode, "demo");
       assert.ok(analysis.structuredContent.rows[0][0] > 0);
-      // process.cwd() is canonical (e.g. /private/var rather than /var on macOS).
-      const absolute = await client.callTool({ name: "analyze_export", arguments: { file: path.join(realpathSync(cwd), csv) } });
+      // Use the physical path (macOS /private/var, Windows long names even when cmd uses 8.3).
+      const absolute = await client.callTool({ name: "analyze_export", arguments: { file: path.join(realpathSync.native(cwd), csv) } });
       assert.deepEqual(absolute.structuredContent, analysis.structuredContent);
       const escaped = await client.callTool({ name: "analyze_export", arguments: { file: path.resolve(cwd, "../escape.csv") } });
       assert.equal(escaped.isError, true);

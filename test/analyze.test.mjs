@@ -116,7 +116,7 @@ test("analyze_export: accepts a canonical export path when cwd has a filesystem 
   const { cwd, exported } = await runClient(t);
   const file = await exported();
   const alias = path.join(tmp(), "alternate-root");
-  const root = realpathSync(cwd);
+  const root = realpathSync.native(cwd);
   symlinkSync(root, alias, process.platform === "win32" ? "junction" : "dir");
   const run = (requested) => analyzeExport(alias, analyzeSchema.parse({ file: requested }));
   assert.deepEqual(run(file), run(path.join(root, file)));

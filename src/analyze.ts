@@ -104,7 +104,7 @@ function* csvRecords(csv: string, width: number): Generator<string[]> {
 
 function openExport(cwd: string, requested: string) {
   if (requested.startsWith("~") || requested.includes("\0")) throw new UserError("Use an export CSV path inside the working directory");
-  const root = realpathSync(cwd);
+  const root = realpathSync.native(cwd);
   const fromCwd = path.relative(cwd, path.resolve(cwd, requested));
   const outside = fromCwd === ".." || fromCwd.startsWith(`..${path.sep}`) || path.isAbsolute(fromCwd);
   // Windows launchers may give cwd a short (8.3) name. Accept paths under either spelling of
