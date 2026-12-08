@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- MCP Registry publishing (`server.json`) now runs in CI after npm releases, via GitHub OIDC.
+
 ## 0.2.2 - 2026-12-08
 
 - Package homepage now points to the product page, https://sensai.io/gsc/.
