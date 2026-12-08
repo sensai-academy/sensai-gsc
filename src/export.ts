@@ -1,10 +1,15 @@
 import path from "node:path";
-import { UserError } from "./errors.js";
-import { toCsv, writeFileAtomic } from "./csv.js";
+import { z } from "zod";
+import { analyticsRequest, computeRange, metricColumns as COLS, queryTotals, relativeRange, rowCells, sliceFields, validateSlice } from "./gsc/analytics.js";
+import { csvRows, toCsv, writeFileAtomic, writePagedCsv } from "./csv.js";
 import { generateDemo, DEMO_DATE_FROM, DEMO_DATE_TO, DEMO_PROPERTY } from "./demo.js";
-import { MAX_ROW_LIMIT, type GscClient, type Row } from "./gsc/api.js";
-import { mergeMeta, metaPath, type Meta } from "./meta.js";
+import { MAX_ROW_LIMIT, type GscClient } from "./gsc/api.js";
+import { metaPath, readMeta, writeMeta, type Meta } from "./meta.js";
+import { assertNotSymlink, resolveOutDir } from "./paths.js";
+import { selectProperty } from "./property.js";
 import { TOOL_ID } from "./version.js";
+
+export { computeRange };
 
 export const FILES = {
   queries: "gsc-queries.csv",
@@ -19,32 +24,25 @@ export interface ExportSummary {
   date_to: string;
   data_state: string;
   search_type: string;
-  total_clicks: number;
+  total_clicks: number | null;
   out_dir: string;
   files: Record<string, { path: string; rows: number }>;
   meta_path: string;
   synthetic?: true;
 }
 
-const isoDay = (d: Date): string => d.toISOString().slice(0, 10);
+const datasetName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/, "Use 1–80 letters, digits, hyphens or underscores, starting with a letter or digit")
+  .refine((name) => !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|gsc-queries|gsc-pages|gsc-query-page)$/i.test(name), "Reserved export or Windows device name");
 
-/** Range ends `endOffset` days before today (recent days are incomplete) and covers `days` days inclusive. */
-export function computeRange(days: number, endOffset: number, now: Date = new Date()): { startDate: string; endDate: string } {
-  if (!Number.isInteger(days) || days < 1 || days > 500) throw new UserError(`--days must be a whole number from 1 to 500 (got ${days})`);
-  if (!Number.isInteger(endOffset) || endOffset < 0 || endOffset > 30) throw new UserError(`--end-offset must be a whole number from 0 to 30 (got ${endOffset})`);
-  const day = 86_400_000;
-  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  const end = todayUtc - endOffset * day;
-  const start = end - (days - 1) * day;
-  return { startDate: isoDay(new Date(start)), endDate: isoDay(new Date(end)) };
+export const customExportFields = sliceFields.extend({ name: datasetName.optional().describe("Custom filename base (default gsc-slice); only letters, digits, hyphens and underscores") });
+export const customExportSchema = customExportFields.extend(relativeRange).superRefine(validateSlice);
+export function hasCustomExport(a: z.output<typeof customExportFields>): boolean {
+  return customExportFields.keyof().options.some((key) => a[key] !== undefined);
 }
-
-const COLS = ["clicks", "impressions", "ctr", "position"] as const;
-const metricsOf = (r: Row): number[] => [r.clicks, r.impressions, r.ctr, r.position];
 
 export interface ExportOptions {
   gsc: GscClient;
-  property: string;
+  property?: string | undefined;
   days: number;
   endOffset: number;
   outDir: string;
@@ -56,20 +54,27 @@ export interface ExportOptions {
   csvGuard?: boolean;
 }
 
+async function exportAccess(o: Pick<ExportOptions, "gsc" | "property" | "now">) {
+  const { siteUrl, permissionLevel } = selectProperty(await o.gsc.listSites(), o.property);
+  return { property: siteUrl, permission_level: permissionLevel, checked_at: (o.now ?? new Date()).toISOString() };
+}
+
 export async function runExport(o: ExportOptions): Promise<ExportSummary> {
   const now = o.now ?? new Date();
   const { startDate, endDate } = computeRange(o.days, o.endOffset, now);
   const pageSize = o.pageSize ?? MAX_ROW_LIMIT;
   const base = { startDate, endDate, type: "web", dataState: "final" as const };
+  const access = await exportAccess(o);
+  const { property } = access;
 
   // Totals first, from a dimensionless query (one row for the whole period).
-  const totalRows = await o.gsc.query(o.property, { ...base, rowLimit: 1 });
-  const totalClicks = totalRows[0]?.clicks ?? 0;
+  const [total] = await o.gsc.query(property, { ...base, rowLimit: 1 });
+  const totalClicks = total ? total.clicks ?? null : 0;
 
   // Sequential on purpose: gentle on API quotas.
-  const qRows = await o.gsc.queryAll(o.property, { ...base, dimensions: ["query"] }, pageSize);
-  const pRows = await o.gsc.queryAll(o.property, { ...base, dimensions: ["page"] }, pageSize);
-  const qpRows = await o.gsc.queryAll(o.property, { ...base, dimensions: ["query", "page"] }, pageSize);
+  const qRows = await o.gsc.queryAll(property, { ...base, dimensions: ["query"] }, pageSize);
+  const pRows = await o.gsc.queryAll(property, { ...base, dimensions: ["page"] }, pageSize);
+  const qpRows = await o.gsc.queryAll(property, { ...base, dimensions: ["query", "page"] }, pageSize);
   const guard = o.csvGuard ?? true;
   const out = path.resolve(o.cwd ?? process.cwd(), o.outDir);
   const write = (file: string, cols: string[], rows: (string | number)[][]) => {
@@ -77,19 +82,19 @@ export async function runExport(o: ExportOptions): Promise<ExportSummary> {
     return { path: path.join(o.outDir, file), rows: rows.length };
   };
   const files = {
-    [FILES.queries]: write(FILES.queries, ["query", ...COLS], qRows.map((r) => [r.keys?.[0] ?? "", ...metricsOf(r)])),
-    [FILES.pages]: write(FILES.pages, ["page", ...COLS], pRows.map((r) => [r.keys?.[0] ?? "", ...metricsOf(r)])),
-    [FILES.queryPage]: write(FILES.queryPage, ["query", "page", ...COLS], qpRows.map((r) => [r.keys?.[0] ?? "", r.keys?.[1] ?? "", ...metricsOf(r)])),
+    [FILES.queries]: write(FILES.queries, ["query", ...COLS], qRows.map((r) => rowCells(r, ["query"]))),
+    [FILES.pages]: write(FILES.pages, ["page", ...COLS], pRows.map((r) => rowCells(r, ["page"]))),
+    [FILES.queryPage]: write(FILES.queryPage, ["query", "page", ...COLS], qpRows.map((r) => rowCells(r, ["query", "page"]))),
   };
 
   const mp = metaPath(out);
   const fields: Meta = {
-    property: o.property,
+    ...access,
     date_from: startDate,
     date_to: endDate,
     data_state: "final",
     search_type: "web",
-    retrieved_at: now.toISOString(),
+    retrieved_at: (o.now ?? new Date()).toISOString(),
     tool: TOOL_ID,
     row_limit: pageSize,
     mode: "own",
@@ -101,8 +106,66 @@ export async function runExport(o: ExportOptions): Promise<ExportSummary> {
     status: undefined,
     demo_notice: undefined,
   };
-  mergeMeta(mp, fields);
-  return { property: o.property, mode: "own", date_from: startDate, date_to: endDate, data_state: "final", search_type: "web", total_clicks: totalClicks, out_dir: o.outDir, files, meta_path: path.join(o.outDir, "gsc-meta.json") };
+  const previous = readMeta(mp);
+  writeMeta(mp, { ...(previous.property === property && previous.mode === "own" ? previous : {}), ...fields });
+  return { property, mode: "own", date_from: startDate, date_to: endDate, data_state: "final", search_type: "web", total_clicks: totalClicks, out_dir: o.outDir, files, meta_path: path.join(o.outDir, "gsc-meta.json") };
+}
+
+export async function runCustomExport(o: Omit<ExportOptions, "days" | "endOffset">, a: z.output<typeof customExportSchema>) {
+  const name = datasetName.parse(a.name ?? "gsc-slice");
+  const cwd = o.cwd ?? process.cwd();
+  const { abs, rel } = resolveOutDir(cwd, o.outDir, true);
+  const csv = `${name}.csv`;
+  const meta = `${name}.meta.json`;
+  const csvFile = path.join(abs, csv);
+  const metaFile = path.join(abs, meta);
+  const checkPaths = () => {
+    resolveOutDir(cwd, o.outDir, true);
+    assertNotSymlink(csvFile);
+    assertNotSymlink(metaFile);
+  };
+  checkPaths();
+
+  const now = o.now ?? new Date();
+  const req = analyticsRequest(a, 90, now);
+  const pageSize = o.pageSize ?? MAX_ROW_LIMIT;
+  const access = await exportAccess(o);
+  const totals = await queryTotals(o.gsc, access.property, req);
+  let rows = 0;
+  async function* chunks() {
+    for await (const page of o.gsc.queryPages(access.property, req, pageSize)) {
+      rows += page.length;
+      yield csvRows(page.map((r) => rowCells(r, req.dimensions)), o.csvGuard ?? true);
+    }
+  }
+  checkPaths();
+  await writePagedCsv(csvFile, [...req.dimensions, ...COLS], chunks(), checkPaths);
+  const fields = {
+    ...access,
+    date_from: req.startDate,
+    date_to: req.endDate,
+    data_state: req.dataState,
+    search_type: req.type,
+    dimensions: req.dimensions,
+    dimension_filter_groups: req.dimensionFilterGroups ?? [],
+    aggregation_type: req.aggregationType ?? "auto",
+    rows,
+    row_counts: { [csv]: rows },
+    totals,
+    tool: TOOL_ID,
+    retrieved_at: (o.now ?? new Date()).toISOString(),
+    row_limit: pageSize,
+    mode: "own" as const,
+    auth: o.authId,
+  };
+  writeMeta(metaFile, fields);
+  return {
+    ...fields,
+    total_clicks: totals.clicks,
+    out_dir: rel,
+    files: { [csv]: { path: path.join(rel, csv), rows } },
+    meta_path: path.join(rel, meta),
+  } satisfies ExportSummary;
 }
 
 export function runDemoExport(outDir: string, now: Date = new Date(), cwd: string = process.cwd()): ExportSummary {
@@ -117,10 +180,11 @@ export function runDemoExport(outDir: string, now: Date = new Date(), cwd: strin
     [FILES.pages]: write(FILES.pages, ["page", ...COLS], d.pages.map((r) => [r.page, r.clicks, r.impressions, r.ctr, r.position])),
     [FILES.queryPage]: write(FILES.queryPage, ["query", "page", ...COLS], d.queryPage.map((r) => [r.query, r.page, r.clicks, r.impressions, r.ctr, r.position])),
   };
-  mergeMeta(metaPath(out), {
+  writeMeta(metaPath(out), {
     property: DEMO_PROPERTY,
-    permission_level: undefined,
-    auth: undefined,
+    permission_level: null,
+    auth: null,
+    checked_at: null,
     date_from: DEMO_DATE_FROM,
     date_to: DEMO_DATE_TO,
     data_state: "final",

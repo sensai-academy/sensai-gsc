@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { UserError } from "./errors.js";
@@ -40,6 +40,30 @@ export function realOrSelf(p: string): string {
       tail.push(path.basename(cur));
       cur = parent;
     }
+  }
+}
+
+/** Relative exports cannot escape cwd, even via an existing symlink to a parent directory. */
+export function resolveOutDir(cwd: string, out: string, noSymlinks = false): { abs: string; rel: string } {
+  if (path.isAbsolute(out)) throw new UserError("out must be a relative folder", "use a name like data or exports/gsc");
+  const abs = path.resolve(cwd, out);
+  const lexical = path.relative(cwd, abs);
+  if (lexical.startsWith("..") || path.isAbsolute(lexical)) throw new UserError("out must stay inside the working directory", "use a name like data or exports/gsc");
+  const inside = path.relative(realOrSelf(cwd), realOrSelf(abs));
+  if (inside.startsWith("..") || path.isAbsolute(inside)) {
+    throw new UserError("out resolves outside the working directory (symlink)", "use a normal folder inside the working directory");
+  }
+  if (noSymlinks) {
+    for (let dir = abs; dir !== path.resolve(cwd); dir = path.dirname(dir)) assertNotSymlink(dir);
+  }
+  return { abs, rel: lexical || "." };
+}
+
+export function assertNotSymlink(p: string): void {
+  try {
+    if (lstatSync(p).isSymbolicLink()) throw new UserError(`refusing to write through a symlink: ${p}`);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
 }
 

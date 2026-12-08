@@ -17,10 +17,6 @@ export function readMeta(file: string): Meta {
   }
 }
 
-/** Merges `fields` over the existing file (existing fields are kept). A field set to `undefined` is removed. */
-export function mergeMeta(file: string, fields: Meta): Meta {
-  const merged: Meta = { ...readMeta(file), ...fields };
-  for (const k of Object.keys(merged)) if (merged[k] === undefined) delete merged[k];
-  writeFileAtomic(file, JSON.stringify(merged, null, 2) + "\n");
-  return merged;
+export function writeMeta(file: string, fields: Meta): void {
+  writeFileAtomic(file, JSON.stringify(fields, null, 2) + "\n");
 }

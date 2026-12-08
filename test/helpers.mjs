@@ -22,6 +22,11 @@ export function mockFetch(handler) {
 
 export const formOf = (call) => Object.fromEntries(new URLSearchParams(String(call.body)));
 
+export const exportMetaKeys = [
+  "property", "permission_level", "auth", "checked_at", "mode", "date_from", "date_to", "data_state",
+  "search_type", "retrieved_at", "tool", "row_limit", "total_clicks", "row_counts",
+].sort();
+
 export function writeServiceAccountKey(dir, name = "sa.json") {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
   const key = {

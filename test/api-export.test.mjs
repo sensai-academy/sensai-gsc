@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GscClient, MAX_ROW_LIMIT, API_BASE } from "../dist/gsc/api.js";
-import { computeRange, runExport, runDemoExport } from "../dist/export.js";
+import { computeRange, runExport, runCustomExport, runDemoExport } from "../dist/export.js";
 import { generateDemo } from "../dist/demo.js";
-import { readMeta } from "../dist/meta.js";
-import { json, mockFetch, tmp } from "./helpers.mjs";
+import { readMeta, writeMeta } from "../dist/meta.js";
+import { exportMetaKeys, json, mockFetch, tmp, writeServiceAccountKey } from "./helpers.mjs";
 
 const mk = (rows) => rows.map((r) => ({ keys: r.keys, clicks: r.c ?? 1, impressions: r.i ?? 10, ctr: 0.1, position: 2.5 }));
 const client = (fetchFn) => new GscClient({ getAccessToken: async () => "TOKEN", fetchFn, retryDelayMs: 0 });
@@ -80,6 +81,7 @@ test("computeRange: end offset and inclusive length", () => {
 
 function exportFetch() {
   return mockFetch((c) => {
+    if (c.url.endsWith("/sites")) return json({ siteEntry: [{ siteUrl: "sc-domain:a.com", permissionLevel: "siteFullUser" }] });
     const b = JSON.parse(c.body);
     const dims = b.dimensions ?? [];
     if (dims.length === 0) return json({ rows: [{ clicks: 1234, impressions: 99999, ctr: 0.0123, position: 8.1 }] });
@@ -93,39 +95,108 @@ test("export writes the three CSVs with exact columns, escaping, and a meta file
   const dir = tmp();
   writeFileSync(path.join(dir, "data-placeholder"), "");
   const out = path.join(dir, "data");
-  const { mergeMeta } = await import("../dist/meta.js");
-  mergeMeta(path.join(out, "gsc-meta.json"), { permission_level: "siteOwner", checked_at: "2026-12-01T00:00:00Z", custom: "keep me", status: "skipped (mode=demo)" });
+  writeMeta(path.join(out, "gsc-meta.json"), { property: "sc-domain:a.com", mode: "own", permission_level: "siteOwner", checked_at: "2026-12-01T00:00:00Z", custom: "keep me", status: "skipped (mode=demo)" });
   const f = exportFetch();
   const s = await runExport({ gsc: client(f), property: "sc-domain:a.com", days: 90, endOffset: 3, outDir: "data", cwd: dir, authId: "oauth", now: new Date("2026-12-08T10:00:00Z") });
   assert.equal(s.total_clicks, 1234);
   const q = readFileSync(path.join(out, "gsc-queries.csv"), "utf8");
   assert.equal(q, `query,clicks,impressions,ctr,position\n"best, ""boots""",10,100,0.1,3.456\n'=cmd,1,50,0.02,9\n`);
-  assert.equal(readFileSync(path.join(out, "gsc-pages.csv"), "utf8").split("\n")[0], "page,clicks,impressions,ctr,position");
-  assert.equal(readFileSync(path.join(out, "gsc-query-page.csv"), "utf8").split("\n")[0], "query,page,clicks,impressions,ctr,position");
-  const meta = readMeta(path.join(out, "gsc-meta.json"));
-  assert.equal(meta.property, "sc-domain:a.com");
-  assert.equal(meta.date_from, "2026-09-07");
-  assert.equal(meta.date_to, "2026-12-05");
-  assert.equal(meta.data_state, "final");
-  assert.equal(meta.search_type, "web");
-  assert.equal(meta.row_limit, 25000);
-  assert.equal(meta.mode, "own");
-  assert.equal(meta.auth, "oauth");
-  assert.equal(meta.total_clicks, 1234);
-  assert.match(meta.tool, /^sensai-gsc@\d+\.\d+\.\d+/);
-  assert.equal(meta.retrieved_at, "2026-12-08T10:00:00.000Z");
-  assert.deepEqual(meta.row_counts, { "gsc-queries.csv": 2, "gsc-pages.csv": 1, "gsc-query-page.csv": 1 });
-  assert.equal(meta.permission_level, "siteOwner", "existing field kept");
-  assert.equal(meta.custom, "keep me");
-  assert.equal(meta.status, undefined, "stale demo status removed");
-  // every request: web, final, same dates, POST only
-  for (const c of f.calls) {
+  assert.equal(readFileSync(path.join(out, "gsc-pages.csv"), "utf8"), "page,clicks,impressions,ctr,position\nhttps://x.com/a,11,150,0.07,4\n");
+  assert.equal(readFileSync(path.join(out, "gsc-query-page.csv"), "utf8"), `query,page,clicks,impressions,ctr,position\n"best, ""boots""",https://x.com/a,10,100,0.1,3.456\n`);
+  assert.deepEqual(readdirSync(out).sort(), ["gsc-meta.json", "gsc-pages.csv", "gsc-queries.csv", "gsc-query-page.csv"]);
+  // Golden bytes include the refreshed access provenance; the course CSVs are unchanged.
+  const rawMeta = readFileSync(path.join(out, "gsc-meta.json"), "utf8");
+  assert.equal(rawMeta.replace(/sensai-gsc@\d+\.\d+\.\d+/, "sensai-gsc@VERSION"), `{
+  "property": "sc-domain:a.com",
+  "mode": "own",
+  "permission_level": "siteFullUser",
+  "checked_at": "2026-12-08T10:00:00.000Z",
+  "custom": "keep me",
+  "date_from": "2026-09-07",
+  "date_to": "2026-12-05",
+  "data_state": "final",
+  "search_type": "web",
+  "retrieved_at": "2026-12-08T10:00:00.000Z",
+  "tool": "sensai-gsc@VERSION",
+  "row_limit": 25000,
+  "auth": "oauth",
+  "total_clicks": 1234,
+  "row_counts": {
+    "gsc-queries.csv": 2,
+    "gsc-pages.csv": 1,
+    "gsc-query-page.csv": 1
+  }
+}
+`);
+  const [lookup, ...queries] = f.calls;
+  assert.equal(lookup.method, "GET");
+  assert.equal(lookup.url, `${API_BASE}/sites`);
+  for (const c of queries) {
     const b = JSON.parse(c.body);
     assert.equal(b.type, "web");
     assert.equal(b.dataState, "final");
     assert.equal(c.method, "POST");
   }
-  assert.equal(JSON.parse(f.calls[0].body).dimensions, undefined, "first request is the dimensionless total");
+  assert.equal(JSON.parse(queries[0].body).dimensions, undefined, "first query is the dimensionless total");
+});
+
+test("CLI: fresh and switched exports use their own provenance; check cannot relabel them", () => {
+  const dir = tmp();
+  const { file } = writeServiceAccountKey(tmp("gsc-key-"));
+  const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+  const mock = fileURLToPath(new URL("./fixtures/gsc-cli.cjs", import.meta.url));
+  const run = (...args) => execFileSync(process.execPath, ["--require", mock, cli, ...args], {
+    cwd: dir, env: { ...process.env, GOOGLE_APPLICATION_CREDENTIALS: file, GSC_PROPERTY: "" }, encoding: "utf8",
+  });
+  const metaPath = path.join(dir, "data", "gsc-meta.json");
+  const csvPath = path.join(dir, "data", "gsc-queries.csv");
+
+  run("export", "--property", "sc-domain:a.com", "--out", "fresh");
+  const fresh = readMeta(path.join(dir, "fresh", "gsc-meta.json"));
+  assert.deepEqual(Object.keys(fresh).sort(), exportMetaKeys);
+  assert.equal(fresh.permission_level, "siteRestrictedUser");
+  assert.ok(Number.isFinite(Date.parse(fresh.checked_at)));
+  assert.ok(Date.parse(fresh.checked_at) <= Date.parse(fresh.retrieved_at));
+
+  run("check", "--property", "sc-domain:b.com");
+  assert.equal(readMeta(metaPath).permission_level, "siteOwner");
+  writeMeta(metaPath, { ...readMeta(metaPath), checked_at: "2000-01-01T00:00:00.000Z" });
+  run("export", "--property", "sc-domain:a.com");
+  const meta = readMeta(metaPath);
+  assert.deepEqual(Object.keys(meta).sort(), exportMetaKeys);
+  assert.equal(meta.property, "sc-domain:a.com");
+  assert.equal(meta.permission_level, "siteRestrictedUser");
+  assert.ok(Date.parse(meta.checked_at) > Date.parse("2000-01-01"));
+  assert.equal(meta.total_clicks, null);
+  const csv = readFileSync(csvPath, "utf8");
+  assert.equal(csv, "query,clicks,impressions,ctr,position\na.com,0,,,\n");
+
+  const before = readFileSync(metaPath, "utf8");
+  for (const args of [["--property", "sc-domain:b.com"], ["--property", "sc-domain:a.com"], ["--demo"]]) {
+    assert.match(run("check", ...args), /unchanged to preserve existing export provenance.*--out/);
+    assert.equal(readFileSync(metaPath, "utf8"), before);
+    assert.equal(readFileSync(csvPath, "utf8"), csv);
+  }
+});
+
+test("custom export preserves existing files and cleans up when a later page fails", async () => {
+  const dir = tmp();
+  writeFileSync(path.join(dir, "slice.csv"), "previous CSV");
+  writeFileSync(path.join(dir, "slice.meta.json"), "previous metadata");
+  const f = mockFetch((c) => {
+    if (c.url.endsWith("/sites")) return json({ siteEntry: [{ siteUrl: "sc-domain:a.com", permissionLevel: "siteFullUser" }] });
+    const b = JSON.parse(c.body);
+    if (b.startRow === 2) return json({ error: { message: "page failed" } }, 400);
+    const row = { clicks: 1, impressions: 2, ctr: 0.5, position: 1 };
+    return json({ rows: b.dimensions ? [{ keys: ["1"], ...row }, { keys: ["2"], ...row }] : [row] });
+  });
+  await assert.rejects(runCustomExport({ gsc: client(f), property: "sc-domain:a.com", outDir: ".", cwd: dir, authId: "oauth", pageSize: 2 }, { name: "slice", dimensions: ["page"] }), /page failed/);
+  const queries = f.calls.filter((c) => c.url.endsWith("/query"));
+  assert.equal(JSON.parse(queries[0].body).aggregationType, "byPage", "totals retain page aggregation when grouping by page");
+  assert.equal(JSON.parse(queries[1].body).aggregationType, undefined, "data request keeps auto aggregation");
+  assert.deepEqual(readdirSync(dir).sort(), ["slice.csv", "slice.meta.json"]);
+  assert.equal(readFileSync(path.join(dir, "slice.csv"), "utf8"), "previous CSV");
+  assert.equal(readFileSync(path.join(dir, "slice.meta.json"), "utf8"), "previous metadata");
 });
 
 test("demo data: deterministic, >= 200 query rows, internally consistent, clearly fake", () => {
@@ -142,7 +213,11 @@ test("demo data: deterministic, >= 200 query rows, internally consistent, clearl
   const s = runDemoExport("data", new Date("2026-12-08T00:00:00Z"), dir);
   const meta = readMeta(path.join(dir, "data", "gsc-meta.json"));
   assert.equal(meta.mode, "demo");
+  assert.deepEqual(Object.keys(meta).sort(), [...exportMetaKeys, "demo_notice", "synthetic"].sort());
   assert.equal(meta.synthetic, true);
+  assert.equal(meta.permission_level, null);
+  assert.equal(meta.auth, null);
+  assert.equal(meta.checked_at, null);
   assert.match(meta.demo_notice, /SYNTHETIC/);
   assert.match(meta.property, /\.example$/);
   assert.ok(s.files["gsc-queries.csv"].rows >= 200);
@@ -174,13 +249,17 @@ test("READ-ONLY BY CONSTRUCTION: no write verbs, no write endpoints, one scope, 
     assert.doesNotMatch(t, /PRIVATE KEY-----\s*\n?[A-Za-z0-9+/]{20,}/, `${f} embeds a key`);
   }
   // Search Console API calls exist only in gsc/api.ts, and only these methods are used
-  const apiUsers = all.filter(({ t }) => t.includes("googleapis.com/webmasters")).map(({ f }) => path.basename(f));
+  const apiUsers = all.filter(({ t }) => /(?:googleapis\.com\/webmasters|searchconsole\.googleapis\.com)/.test(t)).map(({ f }) => path.basename(f));
   assert.deepEqual(apiUsers, ["api.ts"]);
   const api = all.find(({ f }) => f.endsWith("api.ts")).t;
-  assert.deepEqual([...api.matchAll(/this\.request<[^>]*>\(\s*"(GET|POST)",\s*`([^`]+)`/g)].map((m) => `${m[1]} ${m[2].replace(/\$\{API_BASE\}/, "")}`).sort(), [
+  const requests = [...api.matchAll(/this\.request<[^>]*>\(\s*"(GET|POST)",\s*`([^`]+)`/g)].map((m) => `${m[1]} ${m[2].replace(/\$\{API_BASE\}/, "")}`).sort();
+  assert.equal([...api.matchAll(/this\.request[<(]/g)].length, requests.length, "all requests must match the allowlist");
+  assert.deepEqual(requests, [
     "GET /sites",
     "GET /sites/${encodeURIComponent(site)}/sitemaps",
+    "GET /sites/${encodeURIComponent(site)}/sitemaps/${encodeURIComponent(feedpath)}",
     "POST /sites/${encodeURIComponent(site)}/searchAnalytics/query",
+    "POST https://searchconsole.googleapis.com/v1/urlInspection/index:inspect",
   ]);
   const scopes = all.flatMap(({ t }) => [...t.matchAll(/googleapis\.com\/auth\/[a-z.]+/g)].map((m) => m[0]));
   assert.deepEqual([...new Set(scopes)], ["googleapis.com/auth/webmasters.readonly"]);
