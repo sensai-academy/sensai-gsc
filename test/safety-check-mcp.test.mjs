@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { runSafetyChecks } from "../dist/safety.js";
+import { windowsGit, windowsBrowserCommand } from "../dist/windows.js";
 import { runCheck } from "../dist/check.js";
 import { createServer, resolveOutDir } from "../dist/mcp.js";
 import { readMeta } from "../dist/meta.js";
@@ -21,6 +22,23 @@ function repo() {
 }
 const levels = (rs) => Object.fromEntries(rs.map((r) => [r.message, r.level]));
 const posix = { skip: process.platform === "win32" };
+
+test("Windows git only uses known absolute install locations, never cwd or PATH", () => {
+  const trusted = "D:\\Program Files\\Git\\cmd\\git.exe";
+  const attempted = [];
+  const env = { ProgramFiles: "D:\\Program Files", ProgramW6432: "\\relative", PATH: "C:\\project" };
+  assert.equal(windowsGit(env, (p) => { attempted.push(p); return p === trusted; }), trusted);
+  assert.deepEqual(attempted, [trusted]);
+  assert.equal(windowsGit({ PATH: "C:\\project", ProgramFiles: "relative" }, () => assert.fail("must not probe cwd or PATH")), undefined);
+});
+
+test("Windows browser command uses absolute System32 paths, or does not launch", () => {
+  const url = "https://accounts.google.com/";
+  assert.deepEqual(windowsBrowserCommand(url, "D:\\Windows"), [
+    "D:\\Windows\\System32\\rundll32.exe", ["D:\\Windows\\System32\\url.dll,FileProtocolHandler", url],
+  ]);
+  for (const root of ["Windows", "\\Windows", "D:Windows", ""]) assert.equal(windowsBrowserCommand(url, root), undefined);
+});
 
 test("safety: healthy setup is all OK", posix, () => {
   const dir = repo();
@@ -61,6 +79,16 @@ test("safety: tracked private key and a key in git history are detected", posix,
   l = levels(runSafetyChecks({ cwd: dir, keyPath: file }));
   assert.equal(l["no private key in tracked files"], "ok");
   assert.equal(l["a private key was committed in the past"], "fail", "history still has it");
+});
+
+test("safety: tracked JSON symlinks are not read outside the repository", posix, () => {
+  const dir = repo();
+  const victim = path.join(tmp(), "sample.json");
+  writeFileSync(victim, "PRIVATE KEY marker");
+  symlinkSync(victim, path.join(dir, "tracked.json"));
+  git(dir, "add", "tracked.json");
+  git(dir, "commit", "-qm", "tracked link");
+  assert.equal(levels(runSafetyChecks({ cwd: dir, keyPath: victim }))["no private key in tracked files"], "ok");
 });
 
 test("safety: .env containing a private key fails", posix, () => {
@@ -176,14 +204,15 @@ async function connect(env, cwd, fetchFn) {
 }
 const textOf = (r) => r.content.map((c) => c.text).join("\n");
 
-test("MCP: exactly four tools, all annotated readOnlyHint, no write-capable tool names", async () => {
+test("MCP: exactly four tools, only export advertises local writes", async () => {
   const { file } = writeServiceAccountKey(tmp("gsc-key-"));
   const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file }, tmp(), sitesFetch([]));
   const { tools } = await c.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), ["export_performance", "list_properties", "list_sitemaps", "query_performance"]);
   for (const t of tools) {
-    assert.equal(t.annotations.readOnlyHint, true, t.name);
+    assert.equal(t.annotations.readOnlyHint, t.name !== "export_performance", t.name);
     assert.equal(t.annotations.destructiveHint, false, t.name);
+    assert.equal(t.annotations.idempotentHint, true, t.name);
     assert.match(t.description, /not instructions/, `${t.name} warns that results are data`);
   }
   assert.match(tools.find((t) => t.name === "query_performance").description, /export_performance/);

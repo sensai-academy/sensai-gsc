@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { UserError } from "../errors.js";
+import { withFetchTimeout } from "../fetch-timeout.js";
 import { SCOPE } from "../scope.js";
 import type { OAuthClient } from "./client.js";
 import type { FetchFn } from "./service-account.js";
@@ -45,13 +46,16 @@ interface TokenResponse {
 }
 
 async function postForm(fetchFn: FetchFn, url: string, form: Record<string, string>): Promise<{ ok: boolean; status: number; body: TokenResponse }> {
-  const res = await fetchFn(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(form),
+  return withFetchTimeout(async (signal) => {
+    const res = await fetchFn(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(form),
+      signal,
+    });
+    const body = (await res.json().catch(() => ({}))) as TokenResponse;
+    return { ok: res.ok, status: res.status, body };
   });
-  const body = (await res.json().catch(() => ({}))) as TokenResponse;
-  return { ok: res.ok, status: res.status, body };
 }
 
 export async function exchangeCode(p: {
@@ -111,11 +115,12 @@ export async function refreshAccessToken(p: {
 
 export async function revokeToken(token: string, fetchFn: FetchFn = fetch): Promise<boolean> {
   try {
-    const res = await fetchFn(REVOKE_URL, {
+    const res = await withFetchTimeout((signal) => fetchFn(REVOKE_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ token }),
-    });
+      signal,
+    }));
     return res.ok;
   } catch {
     return false;
@@ -134,7 +139,7 @@ export function parseRedirect(input: string, expectedState: string): string {
     throw new UserError("that is not a valid address", "paste the full address from the browser, starting with http://127.0.0.1");
   }
   const err = u.searchParams.get("error");
-  if (err) throw new UserError(`Google reported: ${err}`, "run `sensai-gsc auth login` again and approve the access");
+  if (err) throw new UserError(`Google reported: ${err.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ").slice(0, 100)}`, "run `sensai-gsc auth login` again and approve the access");
   const code = u.searchParams.get("code");
   if (!code) throw new UserError("the address has no code", "paste the address of the page AFTER you approved access");
   if (u.searchParams.get("state") !== expectedState) {
@@ -235,7 +240,7 @@ export async function loginHeadless(p: {
   p.log("1. Open this link in a browser on any machine and approve read-only access:\n");
   p.log(url + "\n");
   p.log("2. The browser will then show a page that fails to load (http://127.0.0.1:8085/...). That is expected.");
-  p.log("   Copy the FULL address from the address bar and paste it below.\n");
+  p.log("   Copy the FULL address from the address bar and paste it only into this terminal.\n");
   const pasted = await p.readLine("Pasted address: ");
   const code = parseRedirect(pasted, state);
   const t = await exchangeCode({ client: p.client, code, verifier, redirectUri, ...(p.fetchFn ? { fetchFn: p.fetchFn } : {}) });

@@ -162,7 +162,7 @@ export function createServer(deps: McpDeps): McpServer {
     {
       title: "Export full Search Console data to CSV files",
       description:
-        "Read-only toward Google. Fetches ALL rows (full paging) for queries, pages and query+page and writes gsc-queries.csv, gsc-pages.csv, gsc-query-page.csv and gsc-meta.json (provenance: property, period, data_state, retrieved_at, total_clicks) " +
+        "Read-only toward Google. Pages through available rows for queries, pages and query+page and writes gsc-queries.csv, gsc-pages.csv, gsc-query-page.csv and gsc-meta.json (provenance: property, period, data_state, retrieved_at, total_clicks). If the paging safety limit is hit, the export fails instead of writing partial data. Writes go " +
         "into a folder under the server's working directory. Rows never go through the model: the response contains only a summary (paths, row counts, period, total_clicks). Existing files with the same names are replaced. " +
         "Use this instead of query_performance whenever you need more than a few hundred rows. " +
         DATA_NOTE,
@@ -172,7 +172,7 @@ export function createServer(deps: McpDeps): McpServer {
         endOffset: z.number().int().min(0).max(30).default(3),
         out: z.string().min(1).max(200).default("data").describe("Folder relative to the server's working directory (default: data)"),
       },
-      annotations,
+      annotations: { ...annotations, readOnlyHint: false },
     },
     async (a) => {
       try {

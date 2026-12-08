@@ -6,14 +6,13 @@ import { UserError } from "./errors.js";
 export type Cell = string | number;
 
 /**
- * RFC 4180 escaping. With `guard` (default), text cells that start with = + - @ TAB or CR get a leading
- * apostrophe so spreadsheets do not run them as formulas (anyone can search for "=HYPERLINK(...)").
- * Numbers are never touched.
+ * Comma-delimited CSV, also quoting semicolons and tabs for spreadsheet locales that use them.
+ * Guard formula-like text at the beginning of a cell or after a possible separator. Numbers are untouched.
  */
 export function csvCell(value: Cell, guard = true): string {
   let s = typeof value === "number" ? String(value) : value;
-  if (guard && typeof value === "string" && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  if (guard && typeof value === "string" && /(?:^|[;,\t])\s*[=+\-@＝＋－＠\t\r\n]/u.test(s)) s = "'" + s;
+  return /[",;\t\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 export function toCsv(columns: string[], rows: Cell[][], guard = true): string {

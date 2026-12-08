@@ -82,7 +82,7 @@ For clients with an `env` section, set `GSC_PROPERTY` there to default to a prop
 
 ## MCP tools reference
 
-All tools use `readOnlyHint: true` and are read-only toward Google. For tools that need a property, pass `property`, set `GSC_PROPERTY`, or rely on automatic selection when exactly one property is readable.
+All tools are read-only toward Google. `export_performance` advertises `readOnlyHint: false` because it writes or replaces local files; MCP clients may ask for approval. The other tools advertise `readOnlyHint: true`. For tools that need a property, pass `property`, set `GSC_PROPERTY`, or rely on automatic selection when exactly one property is readable.
 
 | Tool | Purpose and inputs |
 |---|---|
@@ -131,7 +131,7 @@ Real CLI export picks a property in this order: `--property`, `GSC_PROPERTY`, a 
 
 A successful real `check` also records `permission_level` and `checked_at`, plus the property, mode, and auth type. `check --demo` records `status: "skipped (mode=demo)"` and the check time.
 
-CSV files are UTF-8 without a BOM. Text beginning with `=`, `+`, `-`, `@`, tab, or carriage return gets a leading apostrophe as a spreadsheet formula guard. Disable this only if you control how the files will be read.
+CSV files are UTF-8 without a BOM and are always comma-delimited. Cells containing semicolons or tabs are quoted so spreadsheets that use those separators do not split the cell. The formula guard prefixes an apostrophe to formula-like text, including text after a potential separator. Disable it only if you control how the files will be read.
 
 ## Configuration
 
@@ -159,9 +159,9 @@ For an interactive login on a machine without a browser:
 npx @sensaiio/gsc auth login --no-browser
 ```
 
-Open the printed link in a browser on any machine. After consent, copy the full `http://127.0.0.1:8085/...` URL from the address bar back into the terminal, even if the browser reports that the page could not load. The URL contains an authorization code; do not share it.
+Open the printed link in a browser on any machine. After consent, copy the full `http://127.0.0.1:8085/...` URL from the address bar back into the terminal, even if the browser reports that the page could not load. The URL contains an authorization code. Paste it only into your own terminal, never into a chat, website, or support message.
 
-For unattended jobs, create a service account in a Google Cloud project with the Google Search Console API enabled. Add the account's email under **Search Console → Settings → Users and permissions**; Restricted is enough. Store its JSON key outside the repo, mode `600` on macOS/Linux (restrict access to your account on Windows), and set `GOOGLE_APPLICATION_CREDENTIALS` to the absolute path. `check` verifies file location, permissions on macOS/Linux, and, for Git projects, checks `.env` and scans tracked files and history for private keys.
+For unattended jobs, create a service account in a Google Cloud project with the Google Search Console API enabled. Add the account's email under **Search Console → Settings → Users and permissions**; Restricted is enough. Store its JSON key outside the repo, mode `600` on macOS/Linux (restrict access to your account on Windows), and set `GOOGLE_APPLICATION_CREDENTIALS` to the absolute path. `check` verifies file location, permissions on macOS/Linux, and, for Git projects, checks `.env` and scans tracked files and history for private keys. On Windows, Git checks are skipped with a warning if Git for Windows is not found under Program Files.
 
 ## Troubleshooting
 
@@ -169,7 +169,8 @@ For unattended jobs, create a service account in a Google Cloud project with the
 |---|---|
 | Search Console API is not enabled | In the Google Cloud project for your service account or custom OAuth client, enable **Google Search Console API** under **APIs & Services → Library**. Wait a couple of minutes and retry. If you see this with the bundled client, report an issue without including credentials. |
 | Several properties, or property not found | Run `check` for the readable list. Pass the exact value with `--property` or set `GSC_PROPERTY`; for URL-prefix properties include the scheme and trailing slash if listed. Verify the signed-in account was granted access in Search Console. |
-| `429` or quota errors | Requests already retry transient failures with backoff. Wait before retrying, narrow the date range or filters, and avoid concurrent broad requests. |
+| `429` or quota errors | Requests already retry transient failures with backoff. Wait before retrying, narrow the date range or filters, and avoid concurrent broad requests. For heavy usage, use your own OAuth client or service account to avoid the bundled client's shared quota. |
+| Timeout or export safety limit | Google requests time out after 30 seconds. An export fails before writing files if a table needs more than 250,000 rows or 100 page requests. Check your connection or retry with a shorter date range. |
 
 ## Privacy and data flow
 

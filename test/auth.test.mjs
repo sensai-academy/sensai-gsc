@@ -44,6 +44,7 @@ test("token exchange sends code, verifier, redirect_uri and client; returns the 
   assert.equal(r.refreshToken, "RT");
   const form = formOf(f.calls[0]);
   assert.equal(f.calls[0].url, "https://oauth2.googleapis.com/token");
+  assert.ok(f.calls[0].signal instanceof AbortSignal);
   assert.deepEqual(form, { client_id: client.clientId, client_secret: "csecret", code: "CODE", code_verifier: "VER", grant_type: "authorization_code", redirect_uri: "http://127.0.0.1:1" });
 });
 
@@ -57,6 +58,7 @@ test("refresh: posts refresh_token grant, caches nothing itself, maps invalid_gr
   const r = await refreshAccessToken({ clientId: "cid", clientSecret: "s", refreshToken: "RT", fetchFn: f, nowMs: 1000 });
   assert.equal(r.accessToken, "AT2");
   assert.equal(r.expiresAt, 1000 + 3600_000);
+  assert.ok(f.calls[0].signal instanceof AbortSignal);
   assert.deepEqual(formOf(f.calls[0]), { client_id: "cid", client_secret: "s", grant_type: "refresh_token", refresh_token: "RT" });
   await assert.rejects(refreshAccessToken({ clientId: "c", refreshToken: "r", fetchFn: mockFetch(() => json({ error: "invalid_grant" }, 400)) }), (e) => e instanceof UserError && /auth login/.test(e.fix));
 });
@@ -65,6 +67,7 @@ test("revoke posts the token and reports success or failure without throwing", a
   const ok = mockFetch(() => json({}));
   assert.equal(await revokeToken("RT", ok), true);
   assert.equal(ok.calls[0].url, "https://oauth2.googleapis.com/revoke");
+  assert.ok(ok.calls[0].signal instanceof AbortSignal);
   assert.equal(formOf(ok.calls[0]).token, "RT");
   assert.equal(await revokeToken("RT", mockFetch(() => json({}, 400))), false);
   assert.equal(await revokeToken("RT", async () => { throw new Error("offline"); }), false);
@@ -75,6 +78,7 @@ test("parseRedirect: full URL, bare code, wrong state, error param", () => {
   assert.equal(parseRedirect("  4/rawcode ", "S"), "4/rawcode");
   assert.throws(() => parseRedirect("http://127.0.0.1:8085/?state=OTHER&code=c", "S"), /state does not match/);
   assert.throws(() => parseRedirect("http://127.0.0.1:8085/?error=access_denied&state=S", "S"), /access_denied/);
+  assert.throws(() => parseRedirect("http://127.0.0.1:8085/?error=access%0D%0Adenied&state=S", "S"), /access  denied/);
   assert.throws(() => parseRedirect("http://127.0.0.1:8085/?state=S", "S"), /no code/);
 });
 
@@ -159,6 +163,7 @@ test("service account: JWT is RS256-signed, has the read-only scope and is excha
   const loaded = loadServiceAccountKey(file);
   const t = await getServiceAccountToken(loaded.key, f, 1_700_000_000_000);
   assert.equal(t.accessToken, "SA-AT");
+  assert.ok(f.calls[0].signal instanceof AbortSignal);
   const form = formOf(f.calls[0]);
   assert.equal(form.grant_type, "urn:ietf:params:oauth:grant-type:jwt-bearer");
   const [h, c, s] = form.assertion.split(".");

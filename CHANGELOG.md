@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1 - 2026-12-08
+
+- Harden CSV formula escaping for spreadsheet locales that use semicolons or tabs.
+- On Windows, use absolute system and installation paths for the browser opener and Git checks.
+- Mark MCP `export_performance` as writing local files; all tools remain read-only toward Google.
+- Bound Google requests and export pagination. Harden Git safety checks and headless login messages.
+
 ## 0.1.0 - 2026-12-08
 
 First release.

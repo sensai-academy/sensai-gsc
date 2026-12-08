@@ -5,12 +5,22 @@ import path from "node:path";
 import { loadDotEnv, DOTENV_ALLOWLIST } from "../dist/dotenv.js";
 import { configDir, tokenPath } from "../dist/paths.js";
 import { writeFileAtomic } from "../dist/csv.js";
+import { withFetchTimeout } from "../dist/fetch-timeout.js";
 import { resolveOutDir, createServer } from "../dist/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { json, mockFetch, tmp, writeServiceAccountKey } from "./helpers.mjs";
 
 const posix = { skip: process.platform === "win32" };
+
+test("Google deadline aborts body reads and reports timeouts even if parsing swallowed the abort", async () => {
+  let aborted = false;
+  const request = withFetchTimeout((signal) => new Promise((resolve) => {
+    signal.addEventListener("abort", () => { aborted = true; resolve({}); }, { once: true });
+  }), 5);
+  await assert.rejects(request, /Google request timed out/);
+  assert.equal(aborted, true);
+});
 
 test(".env: only GOOGLE_APPLICATION_CREDENTIALS and GSC_PROPERTY are taken from the working directory", () => {
   assert.deepEqual([...DOTENV_ALLOWLIST].sort(), ["GOOGLE_APPLICATION_CREDENTIALS", "GSC_PROPERTY"]);
