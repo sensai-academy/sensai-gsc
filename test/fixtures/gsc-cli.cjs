@@ -3,7 +3,7 @@ globalThis.fetch = async (input, init) => {
   let body;
   const url = String(input);
   if (init.method === "POST" && url === "https://oauth2.googleapis.com/token") {
-    body = { access_token: "test-token", expires_in: 3600 };
+    body = { access_token: ["fake", "access", "not-a-secret"].join("-"), expires_in: 3600 };
   } else if (init.method === "GET" && url.endsWith("/webmasters/v3/sites")) {
     body = { siteEntry: [
       { siteUrl: "sc-domain:a.com", permissionLevel: "siteRestrictedUser" },

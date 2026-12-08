@@ -1,13 +1,13 @@
 name: Publish to MCP Registry
 
-# Publishes server.json to the official MCP Registry after a successful npm
-# release, using GitHub OIDC (no secrets). Can also be run manually.
+# Publishes server.json to the official MCP Registry when a v* release tag is
+# pushed, using GitHub OIDC (no secrets). Runs alongside "Publish to npm" and
+# waits for the npm version to appear before publishing. Can also be run manually.
 # Guide: https://github.com/modelcontextprotocol/registry/blob/main/docs/modelcontextprotocol-io/github-actions.mdx
 
 on:
-  workflow_run:
-    workflows: ['Publish to npm']
-    types: [completed]
+  push:
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -20,34 +20,15 @@ concurrency:
 
 jobs:
   publish:
-    # On workflow_run, only continue after a successful npm publish of a v* tag.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_repository.full_name == github.repository &&
-       startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-latest
     env:
       MCP_PUBLISHER_VERSION: v1.8.23
-      RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+      # Tag pushes must match package.json; manual runs on a branch skip that check.
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          # workflow_run: the release tag (verified against head_sha below); dispatch: the selected ref.
-          ref: ${{ github.event_name == 'workflow_run' && format('refs/tags/{0}', github.event.workflow_run.head_branch) || github.sha }}
           persist-credentials: false
-      - name: Verify checkout matches the npm release commit
-        if: github.event_name == 'workflow_run'
-        env:
-          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          set -euo pipefail
-          actual="$(git rev-parse HEAD)"
-          if [ "$actual" != "$EXPECTED_SHA" ]; then
-            echo "::error::Checked out $RELEASE_TAG at $actual, expected $EXPECTED_SHA"
-            exit 1
-          fi
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24

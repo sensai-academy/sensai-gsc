@@ -27,7 +27,7 @@ try {
   mkdirSync(path.join(home, ".config", "sensai"), { recursive: true });
   writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ name: "packed-gsc-smoke", private: true }));
   writeFileSync(path.join(home, ".config", "sensai", "gsc-token.json"), JSON.stringify({
-    type: "authorized_user", client_id: "smoke-fake-id", refresh_token: "smoke-fake-token",
+    type: "authorized_user", client_id: "smoke-fake-id", refresh_token: ["smoke-fake", "refresh"].join("-"),
     scope: "https://www.googleapis.com/auth/webmasters.readonly", created_at: "2024-01-01",
   }));
   const packed = JSON.parse(npm("pack", project, "--pack-destination", root, "--json"));

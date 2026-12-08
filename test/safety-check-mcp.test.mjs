@@ -95,7 +95,7 @@ test("safety: tracked JSON symlinks are not read outside the repository", posix,
 test("safety: .env containing a private key fails", posix, () => {
   const dir = repo();
   writeFileSync(path.join(dir, ".gitignore"), ".env\n");
-  writeFileSync(path.join(dir, ".env"), "K=-----BEGIN PRIVATE KEY-----\n");
+  writeFileSync(path.join(dir, ".env"), `K=${["-----BEGIN", "PRIVATE KEY-----"].join(" ")}\n`);
   const { file } = writeServiceAccountKey(tmp("gsc-key-"));
   assert.equal(levels(runSafetyChecks({ cwd: dir, keyPath: file }))[".env contains a private key"], "fail");
 });

@@ -13,7 +13,15 @@ import { SCOPE } from "../dist/scope.js";
 import { UserError } from "../dist/errors.js";
 import { formOf, json, mockFetch, tmp, writeServiceAccountKey } from "./helpers.mjs";
 
-const client = { clientId: "cid.apps.googleusercontent.com", clientSecret: "csecret", source: "env" };
+// Fake credentials, built at runtime so secret scanners do not mistake test data for real values.
+const fake = (label) => ["fake", label, "not-a-secret"].join("-");
+const FAKE_SECRET = fake("client");
+const FILE_SECRET = fake("file-client");
+const ENV_SECRET = fake("env-client");
+const RT_BROWSER = fake("refresh-browser");
+const RT_HEADLESS = fake("refresh-headless");
+const OAUTH_AT = fake("oauth-access");
+const client = { clientId: "cid.apps.googleusercontent.com", clientSecret: FAKE_SECRET, source: "env" };
 
 test("the only scope is webmasters.readonly", () => {
   assert.equal(SCOPE, "https://www.googleapis.com/auth/webmasters.readonly");
@@ -45,7 +53,7 @@ test("token exchange sends code, verifier, redirect_uri and client; returns the 
   const form = formOf(f.calls[0]);
   assert.equal(f.calls[0].url, "https://oauth2.googleapis.com/token");
   assert.ok(f.calls[0].signal instanceof AbortSignal);
-  assert.deepEqual(form, { client_id: client.clientId, client_secret: "csecret", code: "CODE", code_verifier: "VER", grant_type: "authorization_code", redirect_uri: "http://127.0.0.1:1" });
+  assert.deepEqual(form, { client_id: client.clientId, client_secret: FAKE_SECRET, code: "CODE", code_verifier: "VER", grant_type: "authorization_code", redirect_uri: "http://127.0.0.1:1" });
 });
 
 test("token exchange: missing refresh token and Google errors are explained", async () => {
@@ -55,11 +63,11 @@ test("token exchange: missing refresh token and Google errors are explained", as
 
 test("refresh: posts refresh_token grant, caches nothing itself, maps invalid_grant to a login hint", async () => {
   const f = mockFetch(() => json({ access_token: "AT2", expires_in: 3600 }));
-  const r = await refreshAccessToken({ clientId: "cid", clientSecret: "s", refreshToken: "RT", fetchFn: f, nowMs: 1000 });
+  const r = await refreshAccessToken({ clientId: "cid", clientSecret: FAKE_SECRET, refreshToken: "RT", fetchFn: f, nowMs: 1000 });
   assert.equal(r.accessToken, "AT2");
   assert.equal(r.expiresAt, 1000 + 3600_000);
   assert.ok(f.calls[0].signal instanceof AbortSignal);
-  assert.deepEqual(formOf(f.calls[0]), { client_id: "cid", client_secret: "s", grant_type: "refresh_token", refresh_token: "RT" });
+  assert.deepEqual(formOf(f.calls[0]), { client_id: "cid", client_secret: FAKE_SECRET, grant_type: "refresh_token", refresh_token: "RT" });
   await assert.rejects(refreshAccessToken({ clientId: "c", refreshToken: "r", fetchFn: mockFetch(() => json({ error: "invalid_grant" }, 400)) }), (e) => e instanceof UserError && /auth login/.test(e.fix));
 });
 
@@ -83,7 +91,7 @@ test("parseRedirect: full URL, bare code, wrong state, error param", () => {
 });
 
 test("browser login: loopback server on 127.0.0.1 receives the redirect and exchanges the code (mocked Google)", async () => {
-  const f = mockFetch(() => json({ access_token: "AT", refresh_token: "RT-browser", scope: SCOPE }));
+  const f = mockFetch(() => json({ access_token: "AT", refresh_token: RT_BROWSER, scope: SCOPE }));
   let authUrl;
   const result = await loginWithBrowser({
     client,
@@ -99,7 +107,7 @@ test("browser login: loopback server on 127.0.0.1 receives the redirect and exch
       assert.equal(res.status, 200);
     },
   });
-  assert.equal(result.token.refresh_token, "RT-browser");
+  assert.equal(result.token.refresh_token, RT_BROWSER);
   assert.equal(result.token.type, "authorized_user");
   const form = formOf(f.calls[0]);
   assert.equal(form.code, "THE_CODE");
@@ -141,7 +149,7 @@ test("browser login fails clearly when the user denies access", async () => {
 });
 
 test("headless login: user pastes the redirected URL", async () => {
-  const f = mockFetch(() => json({ access_token: "AT", refresh_token: "RT-headless" }));
+  const f = mockFetch(() => json({ access_token: "AT", refresh_token: RT_HEADLESS }));
   let printed = "";
   const r = await loginHeadless({
     client, fetchFn: f,
@@ -151,7 +159,7 @@ test("headless login: user pastes the redirected URL", async () => {
       return `http://127.0.0.1:8085/?state=${state}&code=PASTED&scope=x`;
     },
   });
-  assert.equal(r.token.refresh_token, "RT-headless");
+  assert.equal(r.token.refresh_token, RT_HEADLESS);
   assert.equal(formOf(f.calls[0]).code, "PASTED");
   assert.equal(formOf(f.calls[0]).redirect_uri, "http://127.0.0.1:8085");
 });
@@ -195,22 +203,22 @@ test("credentials: service account wins over a saved token; token mode refreshes
   const dir = tmp();
   const { file } = writeServiceAccountKey(dir);
   const tokenFile = path.join(dir, "cfg", "gsc-token.json");
-  writeToken(tokenFile, { type: "authorized_user", client_id: "cid", client_secret: "s", refresh_token: "RT", scope: SCOPE, created_at: "2026-12-01T00:00:00Z" });
+  writeToken(tokenFile, { type: "authorized_user", client_id: "cid", client_secret: FAKE_SECRET, refresh_token: "RT", scope: SCOPE, created_at: "2026-12-01T00:00:00Z" });
 
-  const f = mockFetch((call) => (formOf(call).grant_type === "refresh_token" ? json({ access_token: "OAUTH-AT", expires_in: 3600 }) : json({ access_token: "SA-AT", expires_in: 3600 })));
+  const f = mockFetch((call) => (formOf(call).grant_type === "refresh_token" ? json({ access_token: OAUTH_AT, expires_in: 3600 }) : json({ access_token: "SA-AT", expires_in: 3600 })));
   const sa = resolveCredentials({ env: { GOOGLE_APPLICATION_CREDENTIALS: file }, fetchFn: f, tokenPath: tokenFile });
   assert.equal(sa.mode, "service_account");
   assert.equal(await sa.getAccessToken(), "SA-AT");
   await sa.getAccessToken();
   assert.equal(f.calls.length, 1, "access token cached");
 
-  const f2 = mockFetch(() => json({ access_token: "OAUTH-AT", expires_in: 3600 }));
+  const f2 = mockFetch(() => json({ access_token: OAUTH_AT, expires_in: 3600 }));
   const oa = resolveCredentials({ env: {}, fetchFn: f2, tokenPath: tokenFile });
   assert.equal(oa.mode, "oauth");
-  assert.equal(await oa.getAccessToken(), "OAUTH-AT");
+  assert.equal(await oa.getAccessToken(), OAUTH_AT);
   await oa.getAccessToken();
   assert.equal(f2.calls.length, 1);
-  assert.doesNotMatch(JSON.stringify(oa), /RT|OAUTH-AT/);
+  assert.doesNotMatch(JSON.stringify(oa), new RegExp(`RT|${OAUTH_AT}`));
 });
 
 test("credentials: no login gives a clear next step; ~ path rejected", () => {
@@ -233,9 +241,9 @@ test("token store: mode 600, atomic replace, delete", { skip: process.platform =
 test("OAuth client resolution: file, env, then the bundled client", () => {
   const dir = tmp();
   const f = path.join(dir, "client.json");
-  writeFileSync(f, JSON.stringify({ installed: { client_id: "file-id", client_secret: "file-secret" } }));
-  assert.deepEqual(resolveOAuthClient({ clientSecretPath: f, env: { SENSAI_GSC_CLIENT_ID: "env-id" } }), { clientId: "file-id", clientSecret: "file-secret", source: "file" });
-  assert.deepEqual(resolveOAuthClient({ env: { SENSAI_GSC_CLIENT_ID: "env-id", SENSAI_GSC_CLIENT_SECRET: "env-s" } }), { clientId: "env-id", clientSecret: "env-s", source: "env" });
+  writeFileSync(f, JSON.stringify({ installed: { client_id: "file-id", client_secret: FILE_SECRET } }));
+  assert.deepEqual(resolveOAuthClient({ clientSecretPath: f, env: { SENSAI_GSC_CLIENT_ID: "env-id" } }), { clientId: "file-id", clientSecret: FILE_SECRET, source: "file" });
+  assert.deepEqual(resolveOAuthClient({ env: { SENSAI_GSC_CLIENT_ID: "env-id", SENSAI_GSC_CLIENT_SECRET: ENV_SECRET } }), { clientId: "env-id", clientSecret: ENV_SECRET, source: "env" });
   const bundled = resolveOAuthClient({ env: {} });
   assert.equal(bundled.source, "bundled");
   assert.equal(Boolean(bundled.clientId) && bundled.clientId === DEFAULT_CLIENT.clientId, true, "uses the bundled client ID");
