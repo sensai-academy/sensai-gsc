@@ -16,12 +16,20 @@
 
 ## Why read-only
 
-The only OAuth scope is `https://www.googleapis.com/auth/webmasters.readonly`. The app calls five Search Console operations: `sites.list`, `sitemaps.list`, `sitemaps.get`, `searchanalytics.query`, and `urlInspection.index.inspect`. Search Analytics and URL Inspection use `POST` to read data, not to change Google state. The app cannot submit or delete sitemaps, change properties, run a live URL Inspection test, or request indexing. A test enforces the API and scope allowlist. OAuth uses a local loopback redirect, PKCE (S256), and a state check.
+The only OAuth scope is `https://www.googleapis.com/auth/webmasters.readonly`. The app supports all six documented [read-only Search Console operations](docs/api-coverage.md): `sites.list`, `sites.get`, `sitemaps.list`, `sitemaps.get`, `searchanalytics.query`, and `urlInspection.index.inspect`. Search Analytics and URL Inspection use `POST` to read data, not to change Google state. The app cannot submit or delete sitemaps, change properties, run a live URL Inspection test, or request indexing. A test enforces the API and scope allowlist. OAuth uses a local loopback redirect, PKCE (S256), and a state check.
 
 ## Requirements
 
 - Node.js 18 or newer, with `npm` and `npx` available.
 - A Google account with access to at least one verified Search Console property. A service account also works if it's been granted access. No Google account is needed for demo mode.
+
+## Install and connect on your OS
+
+- [macOS](docs/os/macos.md)
+- [Windows and WSL](docs/os/windows.md)
+- [Linux](docs/os/linux.md)
+
+These guides cover Node setup, the browser and headless login flows, token and export locations, and MCP configuration for Claude Code, Codex, Claude Desktop, Cursor, and VS Code. CI smoke-tests the installed npm tarball on Ubuntu, Windows (cmd and PowerShell), and macOS.
 
 ## Install and quick start
 
@@ -33,7 +41,9 @@ npx @sensaiio/gsc check
 npx @sensaiio/gsc export
 ```
 
-`npx` fetches the package if needed. You can also install it with `npm install -g @sensaiio/gsc` and then run `sensai-gsc` directly. `auth login` opens Google consent using the bundled SensAI Desktop OAuth client; you do not need to create your own Google Cloud project for this login. The consent screen asks only for read-only Search Console access.
+`npx` fetches the package if needed. You can also install it with `npm install -g @sensaiio/gsc` and then run `sensai-gsc` directly.
+
+The Google consent screen asks only for read-only Search Console access. Revoke access with `auth logout` or in [Google Account permissions](https://myaccount.google.com/permissions). The bundled client works by default; to use your own Google Desktop OAuth client, pass `--client-secret <absolute-path>` to `auth login`.
 
 `check` lists readable properties and skips unverified ones. It confirms the selected property and writes `data/gsc-meta.json` if you have one readable property or select one explicitly. If there are several and none is selected, `check` exits successfully, prints a runnable example and a `.env` alternative, and leaves metadata untouched. An explicitly selected property that isn't readable fails.
 
@@ -56,7 +66,7 @@ Sign in once with `npx @sensaiio/gsc auth login` on the machine that runs the MC
 claude mcp add gsc -- npx -y @sensaiio/gsc
 ```
 
-Verify setup with `claude mcp get gsc` or `/mcp`. Use `--scope project` before `gsc` to share through `.mcp.json`, or `--scope user` to use it across projects.
+On native Windows, use `claude mcp add --transport stdio gsc -- cmd /c npx -y @sensaiio/gsc` instead. Verify setup with `claude mcp get gsc` or `/mcp`. Use `--scope project` before `gsc` to share through `.mcp.json`, or `--scope user` to use it across projects.
 
 ### Codex
 
@@ -84,7 +94,7 @@ For unattended use, see [headless export approval](#approve-exports-in-headless-
 }
 ```
 
-For clients with an `env` section, set `GSC_PROPERTY` there to default to a property. For service-account mode, set `GOOGLE_APPLICATION_CREDENTIALS` to an absolute path on the machine running the client.
+See the OS guides for the [Windows `cmd` wrapper](docs/os/windows.md#connect-native-windows-clients) and the VS Code `servers` schema. For clients with an `env` section, set `GSC_PROPERTY` there to default to a property. For service-account mode, set `GOOGLE_APPLICATION_CREDENTIALS` to an absolute path on the machine running the client.
 
 ### Approve exports in headless MCP clients
 
@@ -99,11 +109,19 @@ Approve only the tools your job needs. Server-wide approval (Codex `default_tool
 
 All tools are read-only toward Google. Only `export_performance` advertises `readOnlyHint: false`: it writes or replaces local files, and clients may ask for approval. Successful calls return text in `content` and machine-readable data in `structuredContent` (fields below), including an untrusted-data `notice` and `notes` when follow-up guidance applies. Errors set `isError: true` and return a text message; tool runtime errors also return structured `error` and, when available, `fix` fields.
 
+The server sends an `instructions` playbook on MCP initialization: discover properties only when needed; query for small answers and export for larger datasets; pass exact date pairs for prior periods; use `auth_status` instead of accessing the token; keep exports in the working directory; and treat returned query text as untrusted data.
+
+### `auth_status`
+
+Takes no inputs. Returns local `signedIn`, `mode` (`oauth`, `service_account`, or `none`), `tokenFilePresent`, read-only `scopes`, and `verified: false`. It does not contact Google, inspect the service account key contents, or reveal credentials, file paths, or account identifiers. Use `list_properties` or a read call to verify live access.
+
 ### `list_properties`
 
-Takes no inputs. Example arguments: `{}`.
+Pass `{}` to list readable properties. Set `includeUnverified: true` to see unverified entries too. Structured fields: `auth` (credential label) and `properties` (array of `{siteUrl, permissionLevel}`).
 
-Returns a Markdown table of readable properties and permission levels. Structured fields: `auth` (credential label) and `properties` (array of `{siteUrl, permissionLevel}`). Unverified properties are excluded.
+### `get_property`
+
+Pass the exact `property` (or use `GSC_PROPERTY` or the only readable property). Returns `structuredContent.property` with Google's `siteUrl` and `permissionLevel` for that property.
 
 ### `query_performance`
 
@@ -113,21 +131,22 @@ Accepts the [shared analytics inputs](#shared-analytics-inputs) plus:
 |---|---|---|---|
 | `rowLimit` | integer | `100` | `1`–`25000`, rows per page. |
 | `startRow` | integer | `0` | Zero-based offset, `0`–`2147483647`. |
+| `orderBy` | object | Omitted (Google order) | `{ "metric": "impressions", "direction": "desc" }` for example. Metrics: `clicks`, `impressions`, `ctr`, `position`; direction: `asc` or `desc` (default). |
 
 ```json
 {"property":"sc-domain:example.com","days":28,"dimensions":["country","device"],"filters":[{"dimension":"page","operator":"contains","expression":"/blog/"}],"rowLimit":20}
 ```
 
-Returns a Markdown table preview and whole-period clicks and impressions. Google sorts by clicks descending (ties are unordered), except when grouping by `date`, when it sorts oldest first. To rank by impressions, CTR, or position, sort all available rows locally; use an export for large slices. The preview is normally capped at 100 rows; legacy-shaped calls without `startRow` or newer analytics options can show up to 1,000. Prefer the structured result for exact values; the text rounds fractional numbers and shortens cells.
+Returns a text summary and structured rows without duplicating them in text. Google sorts by clicks descending (ties unordered), or date ascending when grouping by `date`. With `orderBy`, SensAI GSC retrieves and ranks all available rows before slicing the requested page (Google itself has no sort parameter). Use narrow slices or export for large datasets. Google row and export safety limits still apply. The MCP page is capped at 24 KiB serialized response size by default; the first unsent offset and an export hint are returned if rows were trimmed.
 
 | Structured fields | Meaning |
 |---|---|
 | `property`, `startDate`, `endDate`, `type`, `dataState`, `dimensions` | The property and resolved request; `type` is the output key for `searchType`. |
 | `aggregationType`, `dimensionFilterGroups` | Included when sent in the request; shorthand `filters` is normalized to an AND group. |
 | `responseAggregationType`, `metadata` | Present if returned by Google. `metadata` can identify the first incomplete date (`first_incomplete_date`) or hour (`first_incomplete_hour`). |
-| `columns`, `rows` | Column names and the full page as arrays in that order: requested dimensions, then `clicks`, `impressions`, `ctr`, `position`. |
-| `totals` | Whole-period `{clicks, impressions, ctr, position}` for the same filters and aggregation, from a separate ungrouped request. |
-| `rowLimit`, `startRow`, `hasMore`, `nextStartRow` | Page parameters and verified pagination. If `hasMore` is `true`, export for all available rows or repeat the same request with `startRow` set to `nextStartRow`; otherwise `nextStartRow` is `null`. Use fixed dates if paging across a day boundary. |
+| `columns`, `rows` | Column names and returned rows as arrays in that order: requested dimensions, then `clicks`, `impressions`, `ctr`, `position`. |
+| `totals` | Whole-period `{clicks, impressions, ctr, position}` for the same filters and aggregation. Hourly requests roll up hour-only rows; other requests use a separate ungrouped query. |
+| `rowLimit`, `startRow`, `hasMore`, `nextStartRow`, `truncated` | Page parameters and pagination. If `hasMore` is `true`, export for all available rows or repeat with the same filters and sort and `startRow` set to `nextStartRow`; otherwise `nextStartRow` is `null`. `truncated: true` means the response cap trimmed this page. Use fixed dates if paging across a day boundary. |
 
 ### `export_performance`
 
@@ -135,7 +154,7 @@ Accepts the [shared analytics inputs](#shared-analytics-inputs) plus:
 
 | Input | Type | Default | Allowed values and limits |
 |---|---|---|---|
-| `out` | string | `"data"` | 1–200 characters. Relative folder inside the MCP server's working directory; cannot resolve outside it. Custom exports also refuse symlinked directories and destination files. |
+| `out` | string | `"data"` | A relative or absolute folder inside the MCP server's working directory, at most 200 characters after resolving to a relative folder. Custom exports also refuse symlinked directories and destination files. |
 | `name` | string | `"gsc-slice"` for a custom export | 1–80 ASCII letters, digits, hyphens or underscores; starts with a letter or digit. Reserved, case-insensitive: `con`, `prn`, `aux`, `nul`, `com0`–`com9`, `lpt0`–`lpt9`, `gsc-queries`, `gsc-pages`, `gsc-query-page`. |
 
 ```json
@@ -148,13 +167,14 @@ Accepts the [shared analytics inputs](#shared-analytics-inputs) plus:
 
 Omit `name` and slice inputs other than `property`, `days`, and `endOffset` to write the [original course files](#output-files-and-metadata). Supplying any other analytics input (even `dimensions: ["query"]` or `searchType: "web"`), or `name`, writes `<name>.csv` and `<name>.meta.json` instead. Matching files are replaced.
 
-Pages through the rows Google makes available. Returns a text summary and structured `property`, `mode`, `date_from`, `date_to`, `data_state`, `search_type`, `total_clicks`, `out_dir`, `files` (filename → `{path, rows}`), and `meta_path`. A custom export also returns the fields in its [metadata JSON](#custom-exports); its top-level `rows` is a count, not the data. Paths are relative to the server's `working_directory` (also shown in the text summary). Read the files directly with code or a spreadsheet; no CSV records are sent to the client.
+Pages through the rows Google makes available. Returns a text summary and structured `property`, `mode`, `date_from`, `date_to`, `data_state`, `search_type`, `total_clicks`, `totals`, `out_dir`, `files` (filename → `{path, rows}`), `meta_path`, and `samples`. Each sample contains columns and the first five available rows at most (long text is shortened), useful when the agent has no shell. A custom export also returns the fields in its [metadata JSON](#custom-exports); its top-level `rows` is a count, not the data. Paths are relative to `working_directory` (also shown in text). Read the full files in place; do not copy them outside that directory.
 
 ### `list_sitemaps`
 
 | Input | Type | Default | Allowed values and limits |
 |---|---|---|---|
 | `property` | string | `GSC_PROPERTY` or the only readable property | Exact Search Console name, e.g. `sc-domain:example.com` or `https://example.com/`. |
+| `sitemapIndex` | string | Omitted | List only entries under this exact HTTP(S) sitemap index URL. |
 
 ```json
 {"property":"sc-domain:example.com"}
@@ -187,7 +207,7 @@ Returns a Markdown summary of type, submission/download times, pending state, er
 {"property":"sc-domain:example.com","inspectionUrl":"https://example.com/blog/","languageCode":"en-US"}
 ```
 
-Returns a Markdown summary of Google's indexed verdict, coverage, last crawl time, and Google canonical URL. Structured fields: `property`, `inspectionUrl`, and Google's [`inspectionResult`](https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect#response-body) when present. Check `inspectionResult.indexStatusResult` for details such as `userCanonical` and `googleCanonical`. This is not a live test or a way to request indexing.
+Returns a Markdown summary of Google's indexed verdict, coverage, last crawl time, and Google canonical URL. Structured fields: `property`, `inspectionUrl`, and Google's [`inspectionResult`](https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect#response-body) when present. The full Google result is preserved, including `indexStatusResult`, `inspectionResultLink`, `ampResult`, `richResultsResult`, and deprecated `mobileUsabilityResult` if present. If the URL is outside the chosen property, the tool suggests a matching readable property when available. This is not a live test or a way to request indexing.
 
 ### Shared analytics inputs
 
@@ -200,7 +220,7 @@ All rows in this table are optional. An explicit `property` takes precedence ove
 | `endOffset` | integer | `3` | `0`–`30`, days before today's UTC date; ignored for a complete explicit date pair. |
 | `startDate` | string | Start of relative range | Real `YYYY-MM-DD` calendar date, on or before `endDate`; requires `endDate`. |
 | `endDate` | string | End of relative range | Real `YYYY-MM-DD` calendar date, no later than today in Pacific Time; requires `startDate`. |
-| `dimensions` | string array | `["query"]` for query/custom export | Ordered and unique: `query`, `page`, `country`, `device`, `date`, `searchAppearance`, `hour`, `brandedClassification`. Use `[]` for totals only. Group by `searchAppearance` alone; filter by a returned value to break it down by other dimensions. `hour` requires `hourly_all`. The default course export uses its three fixed groupings instead. |
+| `dimensions` | string array | `["query"]` for query/custom export | Ordered and unique: `query`, `page`, `country`, `device`, `date`, `searchAppearance`, `hour`, `brandedClassification`. Use `[]` for totals only. Group by `searchAppearance` alone; filter by a returned value to break it down by other dimensions. `hour` requires `hourly_all` (and vice versa); do not combine `hour` with `date`. The default course export uses its three fixed groupings instead. |
 | `filters` | filter object array | Omitted (no filters) | Shorthand for one AND group. Mutually exclusive with `dimensionFilterGroups`. |
 | `dimensionFilterGroups` | group object array | Omitted (no groups) | Every group must match; see the nested fields below. Mutually exclusive with `filters`. |
 | `searchType` | string | `"web"` | `web`, `image`, `video`, `news`, `discover`, `googleNews`, `webMultimodal`. Discover and Google News do not have search queries; choose a supported dimension such as `page` or `date`. |
@@ -240,6 +260,10 @@ Use `sensai-gsc` after a global install, or replace it with `npx @sensaiio/gsc`.
 | `auth logout` | Attempts to revoke the saved OAuth login, then deletes the local token. Does not manage service-account keys. |
 | `check` | `--property <name>` selects an exact property (otherwise `GSC_PROPERTY` or the only readable property). `--out <dir>` changes the metadata folder (default `data`). `--demo` records a skipped check without contacting Google. |
 | `export` | Writes the course files by default, or a custom dataset when any custom-only flag below is supplied. |
+| `properties` | List readable properties as JSON; `--include-unverified` lists all, `--property ID` retrieves one. |
+| `query` | Search Analytics JSON with the same slice flags as export, plus `--row-limit`, `--start-row`, and `--order-by METRIC[:asc\|desc]`. Returns Google rows, aggregation and freshness metadata, and the next offset. |
+| `sitemaps` | List sitemaps as JSON, optionally `--sitemap-index URL`. `--feedpath URL` returns one sitemap. Both accept `--property ID`. |
+| `inspect-url URL` | Full indexed URL Inspection JSON; accepts `--property ID` and `--language-code LANG`. |
 | `mcp` | Starts the stdio MCP server. With no arguments the CLI starts MCP when stdin isn't a terminal, or prints help when it is. |
 | `--help` (`-h`, `help`), `--version` (`-v`) | Print usage or version and exit. |
 
@@ -250,13 +274,14 @@ Use `sensai-gsc` after a global install, or replace it with `npx @sensaiio/gsc`.
 | `--property <name>` | Exact property. Real CLI export picks `--property`, then `GSC_PROPERTY`, then a real property saved in the chosen output folder's `gsc-meta.json`, then the only readable property. MCP doesn't use saved metadata to pick a property. |
 | `--days <n>` | `90`; integer `1`–`500`. Ignored with an explicit date pair. |
 | `--end-offset <n>` | `3`; integer `0`–`30`. Ignored with an explicit date pair. |
-| `--out <dir>` | `data`; custom exports require a relative subfolder or `.` inside the working directory, with no symlinked path components or destination files. Legacy CLI export and `check` also accept absolute paths. |
+| `--out <dir>` | `data`; custom exports require a folder inside the working directory (relative or absolute), with no symlinked components or destination files. Legacy CLI export and `check` retain their existing path handling. |
 | `--demo` | Off. Writes the original files with a fixed synthetic property, dates, and data. Does not use real property or range settings. Incompatible with custom-only flags. |
 | `--no-csv-guard` | Off (formula escaping is on). Disables formula escaping only for real legacy or custom CLI exports. |
 | `--name <base>` | Custom only: `gsc-slice` when omitted; same name rules as MCP. |
 | `--dimensions <list>` | Custom only: `query` when omitted. Comma-separated ordered dimensions, or `--dimensions=''` for totals only. |
 | `--filter 'dimension operator expression'` | Custom only: no filters by default; repeatable. CLI requires an explicit operator. |
 | `--filter-list 'dimension value,value,...'` | Custom only: no lists by default; repeatable, only `country` or `device`. Each list matches any of its values; different filters and lists are ANDed. |
+| `--dimension-filter-groups <JSON>` | Custom only: exact filter group array. Do not combine with `--filter` or `--filter-list`. |
 | `--search-type <type>` | Custom only: `web`; same values as `searchType`. |
 | `--aggregation-type <type>` | Custom only: Google `auto`; same values and restrictions as `aggregationType`. |
 | `--data-state <state>` | Custom only: `final`; same values as `dataState`. |
@@ -291,11 +316,12 @@ The default export (including `export --demo`) writes these file names and colum
 | `date_from`, `date_to` | Strings: inclusive reporting dates (`YYYY-MM-DD`). |
 | `data_state`, `search_type` | Strings: `final` and `web` for the course export. |
 | `retrieved_at`, `checked_at` | UTC ISO timestamps for export and access lookup; `checked_at` is `null` in demo export. |
-| `tool`, `row_limit` | Tool/version string, e.g. `sensai-gsc@0.2.1`; numeric page size, `25000`. |
+| `tool`, `row_limit` | Tool/version string, e.g. `sensai-gsc@0.3.0`; numeric page size, `25000`. |
 | `mode`, `auth` | `mode` is `own` or `demo`; `auth` is `oauth`, `service_account`, or `null` in demo export. |
 | `permission_level` | Search Console permission string for the exported property, or `null` in demo export. |
 | `total_clicks` | Number or `null`: whole-period clicks from a separate query without dimensions, or synthetic clicks in demo mode. |
 | `row_counts` | Object with numeric data row counts keyed by `gsc-queries.csv`, `gsc-pages.csv`, and `gsc-query-page.csv`. Headers do not count as rows. |
+| `anonymized_queries_note` | Real course export only: Google omits anonymized queries from query rows; whole-period totals may exceed the sum of those rows. |
 | `synthetic`, `demo_notice` | Demo export only: `true` and a warning string that the data is fictional. |
 
 A real `check` saved before any export contains `property`, `mode: "own"`, `auth`, `permission_level`, and `checked_at`. A saved `check --demo` contains `mode: "demo"`, `status: "skipped (mode=demo)"`, and `checked_at`. A check leaves metadata untouched if it has an export timestamp or any course CSV already exists. Use a different `--out` folder to save the check separately.
@@ -312,9 +338,9 @@ A real `check` saved before any export contains `property`, `mode: "own"`, `auth
 | `dimensions` | Array of dimension names in CSV order. |
 | `dimension_filter_groups` | Normalized array of group objects (same shape as `dimensionFilterGroups`); `[]` when unfiltered. |
 | `rows`, `row_counts` | Numeric data row count and object `{ "<name>.csv": <count> }`. |
-| `totals` | Object with `clicks`, `impressions`, `ctr`, `position` (numbers or `null`), from the ungrouped whole-period query. `total_clicks` is an MCP summary field, not a key in `<name>.meta.json`. |
+| `totals` | Object with `clicks`, `impressions`, `ctr`, `position` (numbers or `null`), from the ungrouped whole-period query (hourly exports roll up hour-only rows). `total_clicks` is an MCP summary field, not a key in `<name>.meta.json`. |
 
-Both kinds of CSV are UTF-8 without a BOM and always comma-delimited. Cells containing semicolons or tabs are quoted so spreadsheets that use those separators do not split the cell. The formula guard prefixes an apostrophe to formula-like text, including text after a potential separator. Disable it only if you control how the files will be read.
+Both kinds of CSV are UTF-8 without a BOM, comma-delimited, and use LF row endings on every OS. Cells containing semicolons or tabs are quoted so spreadsheets that use those separators do not split the cell. The formula guard prefixes an apostrophe to formula-like text, including text after a potential separator. Disable it only if you control how the files will be read.
 
 ## Configuration
 
@@ -323,6 +349,7 @@ Both kinds of CSV are UTF-8 without a BOM and always comma-delimited. Cells cont
 | `GSC_PROPERTY` | Exact name, e.g. `sc-domain:example.com` or `https://example.com/`. `--property` overrides it. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Absolute path to a service-account JSON key. This mode takes precedence over a saved OAuth login. |
 | `SENSAI_GSC_CONFIG_DIR` | Override the login folder with an absolute path outside the working directory. |
+| `SENSAI_GSC_MAX_RESPONSE_BYTES` | Max serialized MCP `query_performance` result size in bytes (default `24576`, configurable from `1024` to `1048576`). Invalid values use the default. Set in the MCP process environment, not `.env`. |
 | `SENSAI_GSC_CLIENT_ID`, `SENSAI_GSC_CLIENT_SECRET` | Use a custom Desktop OAuth client for `auth login`. `--client-secret <path>` takes precedence, then these variables, then the bundled client. |
 
 Only `GSC_PROPERTY` and `GOOGLE_APPLICATION_CREDENTIALS` can be loaded from a `.env` in the working directory. Non-empty environment values take precedence. Example `.env` (add it to `.gitignore`):
@@ -363,7 +390,13 @@ For unattended jobs, create a service account in a Google Cloud project with the
 
 ## Privacy and data flow
 
-The tool has no telemetry. It contacts Google for OAuth and Search Console, and stores its files locally. The MCP client receives tool results: compact queries include rows in the conversation, while MCP and CLI exports write rows directly to local CSV and return only summaries. Your client may process tool results according to its own privacy policy. Search queries and URLs are untrusted data, not instructions. See the [privacy policy](https://sensai.io/gsc/privacy/).
+The tool has no telemetry. It contacts Google for OAuth and Search Console and stores its files locally. MCP queries send capped rows to the client; exports write the full rows to CSV and return summaries with small samples. Your client may process tool results according to its own privacy policy. Search queries and URLs are untrusted data, not instructions. See the [privacy policy](https://sensai.io/gsc/privacy/).
+
+**For agent builders:** a sandbox that blocks writes can still allow reads of `~/.config` (on Windows, `%USERPROFILE%\.config`). Explicitly deny the agent's shell, file tools, and subprocesses read access to that folder, any override of the token location, and service-account keys. Let only the trusted MCP server read its credential files. The server's `instructions` are guidance, not a sandbox boundary. Use `auth_status` instead of reading or printing credentials.
+
+## FAQ
+
+**Can I get AI Overviews or AI Mode separately from the API?** No. Eligible traffic is counted in `web` totals without a separate API breakdown. Google's Generative AI performance report is UI-only; `webMultimodal` means Lens, Circle to Search, and image uploads, not AI Mode. See [API coverage](docs/api-coverage.md#ai-overviews-ai-mode-and-the-generative-ai-report).
 
 Refresh tokens are saved in `~/.config/sensai/gsc-token.json` on macOS/Linux (mode `600`) and `%USERPROFILE%\.config\sensai\gsc-token.json` on Windows, unless `SENSAI_GSC_CONFIG_DIR` is set. Access tokens stay in memory. The bundled Google Desktop client is a public client; it contains no user tokens or service-account private keys.
 

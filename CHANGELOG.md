@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-08
 
+- Fix hourly analytics totals and reject `date` + `hour`; improve invalid-date, empty-data, property-selection, and out-of-property inspection guidance.
+- Add MCP initialize instructions, local `auth_status`, `get_property`, optional unverified properties and sitemap-index filtering. Add JSON CLI commands for properties, Search Analytics, sitemaps and URL Inspection, with the read-only scope unchanged.
+- Add opt-in ranking of available query rows before paging and a configurable MCP query response size cap. Return query rows once in structured output. Export summaries include whole-period totals and a small sample per file.
+- Accept absolute MCP export paths inside the server's working directory. Keep course filenames, CSV columns and defaults unchanged; real `gsc-meta.json` adds a note about anonymized query rows.
+- Add packed CLI and MCP smoke tests for Ubuntu, macOS and Windows (cmd and PowerShell), setup guides for each OS and WSL, and a Google API coverage matrix. New PR pushes no longer cancel running or queued CI checks.
 - MCP Registry publishing (`server.json`) now runs in CI after npm releases, via GitHub OIDC.
 
 ## 0.2.2 - 2026-12-08

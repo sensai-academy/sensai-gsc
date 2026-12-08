@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { UserError } from "../errors.js";
-import type { AnalyticsRequest, GscClient, Row } from "./api.js";
+import { MAX_ROW_LIMIT, SearchConsoleApiError, type AnalyticsRequest, type GscClient, type Row } from "./api.js";
 
 const filterDimension = z.enum(["query", "page", "country", "device", "searchAppearance", "brandedClassification"]);
 const filter = z.strictObject({
@@ -18,8 +18,55 @@ export const relativeRange = {
   endOffset: z.number().int().min(0, "Use an endOffset from 0 to 30 days").max(30, "endOffset max is 30 days; use startDate and endDate for older or previous comparison periods").optional().describe("Days before today to end the range (0–30, default 3 for typically final data). For older or previous comparison periods, use startDate and endDate instead."),
 };
 
-const calendarDate = z.iso.date("Must be a real calendar date (YYYY-MM-DD)")
-  .refine((value) => !value.startsWith("0000"), "Must be a real calendar date (YYYY-MM-DD)");
+const calendarDate = z.iso.date({ error: ({ input }) => {
+  const parts = typeof input === "string" && /^(\d{4})-(0[1-9]|1[0-2])-(\d{2})$/.exec(input);
+  if (!parts || parts[1] === "0000") return "Use a real calendar date in YYYY-MM-DD format (for example 2024-02-29)";
+  const first = `${parts[1]}-${parts[2]}-01`;
+  const next = new Date(`${first}T00:00:00Z`);
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  const last = new Date(next.getTime() - 86_400_000).toISOString().slice(0, 10);
+  const month = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(first));
+  return `${input} does not exist (${month} has ${last.slice(-2)} days); choose the intended date from ${first} to ${last}`;
+} }).refine((value) => !value.startsWith("0000"), "Use a calendar year from 0001 through 9999 in YYYY-MM-DD format");
+
+export const orderByField = z.strictObject({
+  metric: z.enum(["clicks", "impressions", "ctr", "position"]),
+  direction: z.enum(["asc", "desc"]).default("desc"),
+}).optional().describe("Rank all available rows server-side before paging, e.g. {metric: 'impressions', direction: 'desc'}. Use position asc for the best average position.");
+
+export const pageFields = {
+  rowLimit: z.number().int().min(1).max(MAX_ROW_LIMIT).default(100),
+  startRow: z.number().int().min(0).max(2 ** 31 - 1).optional().describe("Zero-based offset; use nextStartRow from the previous result"),
+  orderBy: orderByField,
+};
+
+export async function performancePage(
+  g: GscClient, property: string, req: AnalyticsRequest,
+  { rowLimit, startRow = 0, orderBy }: { rowLimit: number; startRow?: number | undefined; orderBy?: z.output<typeof orderByField> },
+) {
+  if (orderBy) {
+    // There is no Google API sort parameter. Ranking a single page would give misleading results.
+    const first = await g.queryPage(property, { ...req, rowLimit: MAX_ROW_LIMIT, startRow: 0 });
+    const available = first.rows.length === MAX_ROW_LIMIT
+      ? await g.queryAll(property, req, MAX_ROW_LIMIT, first) : first.rows;
+    const { metric, direction } = orderBy;
+    const keyed = available.map((row) => ({ row, key: JSON.stringify(row.keys ?? []) }));
+    keyed.sort((a, b) => {
+      const x = a.row[metric], y = b.row[metric];
+      if (x === undefined && y !== undefined) return 1;
+      if (x !== undefined && y === undefined) return -1;
+      const diff = ((x ?? 0) - (y ?? 0)) * (direction === "asc" ? 1 : -1);
+      return diff || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+    });
+    return { ...first, rows: keyed.slice(startRow, startRow + rowLimit).map(({ row }) => row), hasMore: startRow + rowLimit < available.length };
+  }
+  const page = await g.queryPage(property, { ...req, rowLimit, startRow });
+  const next = startRow + page.rows.length;
+  const hasMore = page.rows.length === rowLimit && next <= 2 ** 31 - 1 &&
+    (await g.query(property, { ...req, rowLimit: 1, startRow: next })).length > 0;
+  return { ...page, hasMore };
+}
+
 const pacificDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit",
 });
@@ -32,7 +79,7 @@ function pacificDay(now: Date): string {
 export const sliceFields = z.strictObject({
   startDate: calendarDate.optional().describe("Inclusive YYYY-MM-DD (Pacific Time); use with endDate for exact dates and previous comparison periods."),
   endDate: calendarDate.optional().describe("Inclusive YYYY-MM-DD (Pacific Time); requires startDate. Dates less than 3 days old may be incomplete even with dataState final."),
-  dimensions: z.array(z.enum([...filterDimension.options, "date", "hour"])).optional().describe("Group by these dimensions in order (default [\"query\"]; [] for totals). Use searchAppearance alone; hour requires hourly_all."),
+  dimensions: z.array(z.enum([...filterDimension.options, "date", "hour"])).optional().describe("Group by these dimensions in order (default [\"query\"]; [] for totals). Use searchAppearance alone. Group by hour with hourly_all, without date (the hour key already includes the date)."),
   filters: z.array(filter).optional().describe("Shorthand for one AND group; don't combine with dimensionFilterGroups"),
   dimensionFilterGroups: z.array(z.strictObject({
     groupType: z.literal("and").default("and").describe("Google only supports and, not or"),
@@ -65,7 +112,12 @@ export function validateSlice(a: SliceInput, ctx: z.RefinementCtx): void {
   }
   if (new Set(dims).size !== dims.length) issue("dimensions", "Dimensions must be unique");
   if (dims.includes("searchAppearance") && dims.length > 1) issue("dimensions", "Group by searchAppearance alone, then filter by that value to group by other dimensions");
-  if (dims.includes("hour") && a.dataState !== "hourly_all") issue("dataState", "Use hourly_all when grouping by hour");
+  if (dims.includes("hour")) {
+    if (dims.includes("date")) issue("dimensions", "Do not combine date and hour; group by hour instead of date because hourly rows already carry the date");
+    if (a.dataState !== "hourly_all") issue("dataState", "Use hourly_all when grouping by hour");
+  } else if (a.dataState === "hourly_all") {
+    issue("dimensions", "Include hour in dimensions when using hourly_all");
+  }
   if (a.filters !== undefined && a.dimensionFilterGroups !== undefined) issue("dimensionFilterGroups", "Provide filters or dimensionFilterGroups, not both");
   if (groups.some((g) => g.filterLists?.some((list) => filters.some((f) => f.dimension === list.dimension)))) {
     issue("dimensionFilterGroups", "Do not use the same dimension in both filters and filterLists");
@@ -125,11 +177,32 @@ export function rowCells(r: Row, dimensions: string[]): (string | number)[] {
   return [...dimensions.map((_, i) => r.keys?.[i] ?? ""), ...metricColumns.map((key) => r[key] ?? "")];
 }
 
-export async function queryTotals(gsc: GscClient, property: string, { dimensions, ...base }: AnalyticsRequest) {
+export type Totals = Record<typeof metricColumns[number], number | null>;
+
+export async function queryTotals(gsc: GscClient, property: string, { dimensions, ...base }: AnalyticsRequest): Promise<Totals> {
   // Auto would switch to property aggregation when removing a page grouping without a page filter.
   const pageGrouping = dimensions?.includes("page") && (!base.aggregationType || base.aggregationType === "auto") &&
     !base.dimensionFilterGroups?.some((g) => g.filters?.some((f) => f.dimension === "page"));
-  const [total] = await gsc.query(property, { ...base, ...(pageGrouping ? { aggregationType: "byPage" as const } : {}), rowLimit: 1 });
+  const hourly = base.dataState === "hourly_all";
+  const rows = await gsc.query(property, {
+    ...base,
+    ...(pageGrouping ? { aggregationType: "byPage" as const } : {}),
+    // Google requires hour for hourly_all; all available hours fit on one page.
+    ...(hourly ? { dimensions: ["hour"], rowLimit: MAX_ROW_LIMIT } : { rowLimit: 1 }),
+  }).catch((e: unknown) => {
+    if (e instanceof SearchConsoleApiError && e.status === 400) throw new UserError(`Whole-period totals request failed: ${e.message}`);
+    throw e;
+  });
+  const total = rows[0];
   const metric = (key: typeof metricColumns[number]) => total ? total[key] ?? null : 0;
-  return { clicks: metric("clicks"), impressions: metric("impressions"), ctr: metric("ctr"), position: metric("position") };
+  if (!hourly || !total) return { clicks: metric("clicks"), impressions: metric("impressions"), ctr: metric("ctr"), position: metric("position") };
+
+  const sum = (key: "clicks" | "impressions") => rows.every((r) => r[key] !== undefined)
+    ? rows.reduce((n, r) => n + (r[key] ?? 0), 0) : null;
+  const clicks = sum("clicks");
+  const impressions = sum("impressions");
+  const ctr = clicks === null || impressions === null ? null : impressions ? clicks / impressions : 0;
+  const position = impressions && rows.every((r) => !r.impressions || r.position !== undefined)
+    ? rows.reduce((n, r) => n + (r.impressions ?? 0) * (r.position ?? 0), 0) / impressions : null;
+  return { clicks, impressions, ctr, position };
 }

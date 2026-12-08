@@ -1,0 +1,35 @@
+# Linux: install and connect
+
+## Install and sign in
+
+1. Install a supported Node.js LTS (Node 18 minimum) from your distribution if it provides a supported version, or follow the [official Node.js Linux download instructions](https://nodejs.org/en/download) for your architecture. Verify `node --version`, `npm --version`, and `npx --version` in a fresh shell. Install inside the distro when using [WSL](windows.md#wsl).
+2. In your working folder, run `npx @sensaiio/gsc auth login`. On a desktop, the app uses `xdg-open` for Google consent. On headless Linux or if the browser fails, use `npx @sensaiio/gsc auth login --no-browser`; open the link in your own browser and paste the full loopback redirect URL back into the terminal. See [headless instructions](../../README.md#headless-and-server-use).
+3. Run `npx @sensaiio/gsc check` to check property access, then `npx @sensaiio/gsc export` to create the three CSVs and `data/gsc-meta.json` under your current directory. Each supports `--demo` for an offline, synthetic run. CSVs are UTF-8 with LF line endings on every OS.
+4. Use `npx @sensaiio/gsc auth status` to verify access or `npx @sensaiio/gsc auth logout` to revoke and remove the saved login. OAuth uses `~/.config/sensai/gsc-token.json`. Never open or share it; deny agent filesystem tools read access to that folder while letting the MCP server use it.
+
+## Connect your client
+
+Run login as the same user and on the same host as the MCP server. In a remote workspace or container, install Node and sign in there if the client launches the server there.
+
+- [Claude Code](https://code.claude.com/docs/en/mcp): `claude mcp add --transport stdio gsc -- npx -y @sensaiio/gsc`. Check with `claude mcp get gsc`.
+- [Codex](https://developers.openai.com/codex/mcp): `codex mcp add gsc -- npx -y @sensaiio/gsc`. Check with `codex mcp list`. This adds `[mcp_servers.gsc]` to `~/.codex/config.toml`.
+- [Claude Desktop local-server JSON](https://modelcontextprotocol.io/docs/develop/connect-local-servers) (where the desktop client is available): edit the config from Settings → Developer. [Cursor](https://cursor.com/docs/context/mcp): `.cursor/mcp.json` in the project or `~/.cursor/mcp.json`. Merge this entry into `mcpServers`:
+
+```json
+{"mcpServers":{"gsc":{"command":"npx","args":["-y","@sensaiio/gsc"]}}}
+```
+
+- [VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration): `.vscode/mcp.json`, or run **MCP: Open User Configuration** (use the remote equivalent for remote setups). Merge into `servers`:
+
+```json
+{"servers":{"gsc":{"type":"stdio","command":"npx","args":["-y","@sensaiio/gsc"]}}}
+```
+
+Reload or fully quit and restart the client. Use [the CLI reference](../../README.md#cli-reference) for JSON querying and inspection without an MCP client, or see the [read-only API coverage](../api-coverage.md).
+
+## Troubleshoot
+
+- **MCP cannot find Node:** `command -v node` and `command -v npx` in the target shell show where they are. Add the directory containing both to the client's launch `PATH`, or install Node in a path visible to the client. Some clients do not source interactive shell startup files.
+- **No desktop or browser:** use `--no-browser`. This also works from SSH or WSL without browser forwarding; paste the full redirect even if the browser says that the loopback page did not load. Do not send the redirect to an agent or chat.
+- **Corporate proxy or TLS errors:** use your organization's proxy and trusted CA rather than disabling TLS validation. See [npm proxy configuration](https://docs.npmjs.com/cli/using-npm/config#https-proxy); Google endpoints must also be reachable.
+- **Wrong export folder:** check `working_directory` in the MCP result. The user's project and the client's server working directory may differ; read the files where the server wrote them instead of copying them elsewhere.
