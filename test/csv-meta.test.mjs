@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { csvCell, toCsv } from "../dist/csv.js";
-import { mergeMeta, readMeta } from "../dist/meta.js";
+import { readMeta, writeMeta } from "../dist/meta.js";
 import { tmp } from "./helpers.mjs";
 
 test("csv escapes commas, quotes and newlines", () => {
@@ -34,12 +34,12 @@ test("toCsv writes header and rows with trailing newline", () => {
   assert.equal(toCsv(["query", "clicks"], [["a,b", 3], ["c", 0]]), 'query,clicks\n"a,b",3\nc,0\n');
 });
 
-test("mergeMeta keeps existing fields, overrides given ones, removes undefined", () => {
+test("writeMeta replaces existing fields and omits undefined", () => {
   const dir = tmp();
   const file = path.join(dir, "data", "gsc-meta.json");
-  mergeMeta(file, { property: "sc-domain:a.com", keep: 1, status: "skipped (mode=demo)" });
-  mergeMeta(file, { property: "sc-domain:b.com", status: undefined, mode: "own" });
-  assert.deepEqual(readMeta(file), { property: "sc-domain:b.com", keep: 1, mode: "own" });
+  writeMeta(file, { property: "sc-domain:a.com", old: 1, status: "skipped (mode=demo)" });
+  writeMeta(file, { property: "sc-domain:b.com", status: undefined, mode: "own" });
+  assert.deepEqual(readMeta(file), { property: "sc-domain:b.com", mode: "own" });
   assert.ok(readFileSync(file, "utf8").endsWith("}\n"));
 });
 

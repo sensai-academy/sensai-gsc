@@ -45,13 +45,34 @@ function errorResult(e: unknown) {
   return { isError: true as const, content: [{ type: "text" as const, text: d.fix ? `${d.message}\nFix: ${d.fix}` : d.message }] };
 }
 
+const pacificDate = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit",
+});
+
+function queryRange(a: { startDate?: string | undefined; endDate?: string | undefined; days: number; endOffset: number }) {
+  const { startDate, endDate } = a;
+  if (startDate === undefined && endDate === undefined) return computeRange(a.days, a.endOffset);
+  if (startDate === undefined || endDate === undefined) throw new UserError("startDate and endDate must be provided together");
+  for (const [field, value] of Object.entries({ startDate, endDate })) {
+    const date = new Date(`${value}T00:00:00Z`);
+    if (value.startsWith("0000") || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+      throw new UserError(`${field} must be a real calendar date (YYYY-MM-DD)`);
+    }
+  }
+  if (startDate > endDate) throw new UserError("startDate must be on or before endDate");
+  const today = Object.fromEntries(pacificDate.formatToParts(new Date()).map(({ type, value }) => [type, value]));
+  if (endDate > `${today.year}-${today.month}-${today.day}`) throw new UserError("startDate and endDate must not be in the future (Pacific Time)");
+  return { startDate, endDate };
+}
+
 /** Keeps table cells single-line and bounded. */
-function cell(v: string | number): string {
+function cell(v: string | number | undefined): string {
+  if (v == null) return "";
   if (typeof v === "number") return String(Number.isInteger(v) ? v : Math.round(v * 10000) / 10000);
   return v.replace(/[\r\n\t]+/g, " ").replace(/\|/g, "\\|").slice(0, 200);
 }
 
-export function renderTable(columns: string[], rows: (string | number)[][]): string {
+export function renderTable(columns: string[], rows: (string | number | undefined)[][]): string {
   const lines = [`| ${columns.join(" | ")} |`, `| ${columns.map(() => "---").join(" | ")} |`];
   for (const r of rows) lines.push(`| ${r.map(cell).join(" | ")} |`);
   return lines.join("\n");
@@ -106,7 +127,7 @@ export function createServer(deps: McpDeps): McpServer {
         "Read-only Search Console search analytics as a COMPACT table for use in context (default 100 rows, max 1000). " +
         "The response always states the property, the date range, search type and data state, plus whole-period totals for the same filters. " +
         "For full data (all rows, thousands of queries) do NOT page through this tool: use export_performance, which writes CSV files without sending rows through the model. " +
-        `Dates are Pacific Time and inclusive; the last ~3 days are incomplete (default endOffset 3). ${DATA_NOTE}`,
+        `Dates are Pacific Time and inclusive; the last ~3 days are incomplete (default endOffset 3). Google generally retains about 16 months of data. ${DATA_NOTE}`,
       inputSchema: {
         property: propertyField,
         days: z.number().int().min(1).max(500).default(28).describe("Length of the period in days (ignored when startDate and endDate are given)"),
@@ -123,9 +144,9 @@ export function createServer(deps: McpDeps): McpServer {
     },
     async (a) => {
       try {
+        const range = queryRange(a);
         const { gsc: g } = client();
         const property = await pickProperty(g, a.property);
-        const range = a.startDate && a.endDate ? { startDate: a.startDate, endDate: a.endDate } : computeRange(a.days, a.endOffset);
         const filters: Filter[] = a.filters.map((f) => ({ dimension: f.dimension, operator: f.operator, expression: f.expression }));
         const base = {
           ...range,
@@ -144,7 +165,7 @@ export function createServer(deps: McpDeps): McpServer {
             `period: ${range.startDate} to ${range.endDate} (inclusive, Pacific Time dates)`,
             `search_type: ${a.searchType}  data_state: ${a.dataState}`,
             `filters: ${filters.length ? filters.map((f) => `${f.dimension} ${f.operator} ${f.expression}`).join("; ") : "none"}`,
-            `whole-period totals for these filters: clicks ${total?.clicks ?? 0}, impressions ${total?.impressions ?? 0}`,
+            `whole-period totals for these filters: clicks ${total ? total.clicks ?? null : 0}, impressions ${total ? total.impressions ?? null : 0}`,
             `rows_returned: ${rows.length}${more}`,
             `NOTE: ${DATA_NOTE}`,
             "",
@@ -178,8 +199,7 @@ export function createServer(deps: McpDeps): McpServer {
       try {
         const out = resolveOutDir(deps.cwd, a.out);
         const { creds: c, gsc: g } = client();
-        const property = await pickProperty(g, a.property);
-        const s = await runExport({ gsc: g, property, days: a.days, endOffset: a.endOffset, outDir: out.rel, cwd: deps.cwd, authId: c.authId });
+        const s = await runExport({ gsc: g, property: a.property || deps.env.GSC_PROPERTY, days: a.days, endOffset: a.endOffset, outDir: out.rel, cwd: deps.cwd, authId: c.authId });
         return text(
           [
             `Exported ${s.property}`,

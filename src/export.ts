@@ -3,7 +3,8 @@ import { UserError } from "./errors.js";
 import { toCsv, writeFileAtomic } from "./csv.js";
 import { generateDemo, DEMO_DATE_FROM, DEMO_DATE_TO, DEMO_PROPERTY } from "./demo.js";
 import { MAX_ROW_LIMIT, type GscClient, type Row } from "./gsc/api.js";
-import { mergeMeta, metaPath, type Meta } from "./meta.js";
+import { metaPath, readMeta, writeMeta, type Meta } from "./meta.js";
+import { selectProperty } from "./property.js";
 import { TOOL_ID } from "./version.js";
 
 export const FILES = {
@@ -19,7 +20,7 @@ export interface ExportSummary {
   date_to: string;
   data_state: string;
   search_type: string;
-  total_clicks: number;
+  total_clicks: number | null;
   out_dir: string;
   files: Record<string, { path: string; rows: number }>;
   meta_path: string;
@@ -40,11 +41,11 @@ export function computeRange(days: number, endOffset: number, now: Date = new Da
 }
 
 const COLS = ["clicks", "impressions", "ctr", "position"] as const;
-const metricsOf = (r: Row): number[] => [r.clicks, r.impressions, r.ctr, r.position];
+const metricsOf = (r: Row): (number | string)[] => [r.clicks ?? "", r.impressions ?? "", r.ctr ?? "", r.position ?? ""];
 
 export interface ExportOptions {
   gsc: GscClient;
-  property: string;
+  property?: string | undefined;
   days: number;
   endOffset: number;
   outDir: string;
@@ -61,15 +62,17 @@ export async function runExport(o: ExportOptions): Promise<ExportSummary> {
   const { startDate, endDate } = computeRange(o.days, o.endOffset, now);
   const pageSize = o.pageSize ?? MAX_ROW_LIMIT;
   const base = { startDate, endDate, type: "web", dataState: "final" as const };
+  const { siteUrl: property, permissionLevel } = selectProperty(await o.gsc.listSites(), o.property);
+  const checkedAt = (o.now ?? new Date()).toISOString();
 
   // Totals first, from a dimensionless query (one row for the whole period).
-  const totalRows = await o.gsc.query(o.property, { ...base, rowLimit: 1 });
-  const totalClicks = totalRows[0]?.clicks ?? 0;
+  const [total] = await o.gsc.query(property, { ...base, rowLimit: 1 });
+  const totalClicks = total ? total.clicks ?? null : 0;
 
   // Sequential on purpose: gentle on API quotas.
-  const qRows = await o.gsc.queryAll(o.property, { ...base, dimensions: ["query"] }, pageSize);
-  const pRows = await o.gsc.queryAll(o.property, { ...base, dimensions: ["page"] }, pageSize);
-  const qpRows = await o.gsc.queryAll(o.property, { ...base, dimensions: ["query", "page"] }, pageSize);
+  const qRows = await o.gsc.queryAll(property, { ...base, dimensions: ["query"] }, pageSize);
+  const pRows = await o.gsc.queryAll(property, { ...base, dimensions: ["page"] }, pageSize);
+  const qpRows = await o.gsc.queryAll(property, { ...base, dimensions: ["query", "page"] }, pageSize);
   const guard = o.csvGuard ?? true;
   const out = path.resolve(o.cwd ?? process.cwd(), o.outDir);
   const write = (file: string, cols: string[], rows: (string | number)[][]) => {
@@ -84,12 +87,14 @@ export async function runExport(o: ExportOptions): Promise<ExportSummary> {
 
   const mp = metaPath(out);
   const fields: Meta = {
-    property: o.property,
+    property,
+    permission_level: permissionLevel,
+    checked_at: checkedAt,
     date_from: startDate,
     date_to: endDate,
     data_state: "final",
     search_type: "web",
-    retrieved_at: now.toISOString(),
+    retrieved_at: (o.now ?? new Date()).toISOString(),
     tool: TOOL_ID,
     row_limit: pageSize,
     mode: "own",
@@ -101,8 +106,9 @@ export async function runExport(o: ExportOptions): Promise<ExportSummary> {
     status: undefined,
     demo_notice: undefined,
   };
-  mergeMeta(mp, fields);
-  return { property: o.property, mode: "own", date_from: startDate, date_to: endDate, data_state: "final", search_type: "web", total_clicks: totalClicks, out_dir: o.outDir, files, meta_path: path.join(o.outDir, "gsc-meta.json") };
+  const previous = readMeta(mp);
+  writeMeta(mp, { ...(previous.property === property && previous.mode === "own" ? previous : {}), ...fields });
+  return { property, mode: "own", date_from: startDate, date_to: endDate, data_state: "final", search_type: "web", total_clicks: totalClicks, out_dir: o.outDir, files, meta_path: path.join(o.outDir, "gsc-meta.json") };
 }
 
 export function runDemoExport(outDir: string, now: Date = new Date(), cwd: string = process.cwd()): ExportSummary {
@@ -117,10 +123,11 @@ export function runDemoExport(outDir: string, now: Date = new Date(), cwd: strin
     [FILES.pages]: write(FILES.pages, ["page", ...COLS], d.pages.map((r) => [r.page, r.clicks, r.impressions, r.ctr, r.position])),
     [FILES.queryPage]: write(FILES.queryPage, ["query", "page", ...COLS], d.queryPage.map((r) => [r.query, r.page, r.clicks, r.impressions, r.ctr, r.position])),
   };
-  mergeMeta(metaPath(out), {
+  writeMeta(metaPath(out), {
     property: DEMO_PROPERTY,
-    permission_level: undefined,
-    auth: undefined,
+    permission_level: null,
+    auth: null,
+    checked_at: null,
     date_from: DEMO_DATE_FROM,
     date_to: DEMO_DATE_TO,
     data_state: "final",

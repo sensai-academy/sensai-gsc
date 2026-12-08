@@ -91,6 +91,8 @@ All tools are read-only toward Google. `export_performance` advertises `readOnly
 | `export_performance` | Pages through the rows Google returns, writes the CSVs and metadata, and returns only a summary. Inputs: `property`, `days` (90), `endOffset` (3), and `out` (`data`, relative to the server's working directory). |
 | `list_sitemaps` | Lists submitted sitemaps with status, errors, and warnings for `property`. It cannot submit or delete them. |
 
+Explicit query dates must be real `YYYY-MM-DD` dates in order, and neither can be in the future in Pacific Time. Google generally retains about 16 months of data; older dates may return no rows. Metrics Google omits are blank in tables and CSVs, and `null` in totals if Google returns a totals row without that metric.
+
 Use `export_performance` for more than a few hundred rows. It replaces files with the same names in its output folder and refuses paths outside the working directory or symlinked output files.
 
 ## CLI reference
@@ -126,10 +128,12 @@ Real CLI export picks a property in this order: `--property`, `GSC_PROPERTY`, a 
 | `data_state`, `search_type` | `final` and `web` for exports. |
 | `retrieved_at`, `tool`, `row_limit` | UTC export timestamp, tool/version, and page size (25,000). |
 | `mode`, `auth` | `own` or `demo`; real exports identify `oauth` or `service_account`. |
-| `total_clicks`, `row_counts` | Whole-period clicks and row counts per CSV. The total is a separate query without dimensions; it may exceed the sum of query rows because Google omits anonymized queries. |
+| `permission_level`, `checked_at` | Permission for the exported property and UTC time of the access lookup. Demo export sets these and `auth` to `null` because it does not contact Google. |
+| `total_clicks` | Whole-period clicks from a separate query without dimensions; may exceed the sum of query rows because Google omits anonymized queries. |
+| `row_counts` | Additional field with the number of rows per CSV. |
 | `synthetic`, `demo_notice` | Added by demo export to mark fictional data. |
 
-A successful real `check` also records `permission_level` and `checked_at`, plus the property, mode, and auth type. `check --demo` records `status: "skipped (mode=demo)"` and the check time.
+A successful real `check` can also record the property, mode, auth type, permission level, and check time. `check --demo` records `status: "skipped (mode=demo)"` and the check time. Neither check overwrites existing export metadata; use a different `--out` folder to save the check separately.
 
 CSV files are UTF-8 without a BOM and are always comma-delimited. Cells containing semicolons or tabs are quoted so spreadsheets that use those separators do not split the cell. The formula guard prefixes an apostrophe to formula-like text, including text after a potential separator. Disable it only if you control how the files will be read.
 

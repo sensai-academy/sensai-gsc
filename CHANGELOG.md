@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 - 2026-12-08
+
+- Record the exported property's permission and check time in every real export, even without a prior `check`. A check for another property leaves export metadata untouched.
+- Leave metrics omitted by Google blank in CSVs and MCP tables, including for Discover and Google News.
+- Reject incomplete, impossible, reversed, or future explicit MCP date ranges before contacting Google.
+
 ## 0.1.1 - 2026-12-08
 
 - Harden CSV formula escaping for spreadsheet locales that use semicolons or tabs.

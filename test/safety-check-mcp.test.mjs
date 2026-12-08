@@ -10,7 +10,7 @@ import { createServer, resolveOutDir } from "../dist/mcp.js";
 import { readMeta } from "../dist/meta.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { json, mockFetch, tmp, writeServiceAccountKey } from "./helpers.mjs";
+import { exportMetaKeys, json, mockFetch, tmp, writeServiceAccountKey } from "./helpers.mjs";
 
 const git = (cwd, ...a) => execFileSync("git", a, { cwd, stdio: "pipe" }).toString();
 function repo() {
@@ -243,6 +243,53 @@ test("MCP: list_properties, query_performance (states property + period), list_s
   assert.equal(bad.isError, true);
 });
 
+test("MCP: explicit dates are validated before any Google request", async () => {
+  const { file } = writeServiceAccountKey(tmp("gsc-key-"));
+  const f = sitesFetch([{ siteUrl: "sc-domain:a.com", permissionLevel: "siteOwner" }]);
+  const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file }, tmp(), f);
+  const query = (args) => c.callTool({ name: "query_performance", arguments: args });
+  for (const [args, message] of [
+    [{ startDate: "2024-02-29" }, /startDate and endDate must be provided together/],
+    [{ endDate: "2024-02-29" }, /startDate and endDate must be provided together/],
+    [{ startDate: "2025-02-29", endDate: "2025-03-01" }, /startDate must be a real calendar date/],
+    [{ startDate: "2024-11-01", endDate: "2024-11-31" }, /endDate must be a real calendar date/],
+    [{ startDate: "2024-03-01", endDate: "2024-02-29" }, /startDate must be on or before endDate/],
+    [{ startDate: "2024-02-29", endDate: "9999-12-31" }, /must not be in the future/],
+  ]) {
+    const r = await query(args);
+    assert.equal(r.isError, true);
+    assert.match(textOf(r), message);
+  }
+  assert.equal(f.calls.length, 0);
+  const r = await query({ startDate: "2024-02-29", endDate: "2024-02-29" });
+  assert.notEqual(r.isError, true);
+  assert.match(textOf(r), /period: 2024-02-29 to 2024-02-29/);
+  const bodies = f.calls.filter((x) => x.url.endsWith("/query")).map((x) => JSON.parse(x.body));
+  assert.equal(bodies.length, 2);
+  for (const b of bodies) assert.deepEqual([b.startDate, b.endDate], ["2024-02-29", "2024-02-29"]);
+});
+
+test("MCP: Discover and Google News leave missing metrics blank, not zero", async () => {
+  const { file } = writeServiceAccountKey(tmp("gsc-key-"));
+  const f = mockFetch((req) => {
+    if (req.url.endsWith("/token")) return json({ access_token: "AT", expires_in: 3600 });
+    assert.ok(req.url.endsWith("/searchAnalytics/query"));
+    const b = JSON.parse(req.body);
+    const metrics = b.type === "discover" ? { clicks: 0, impressions: 8, ctr: 0 } : {};
+    return json({ rows: [b.dimensions ? { keys: ["2024-02-29"], ...metrics } : metrics] });
+  });
+  const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file }, tmp(), f);
+  for (const [searchType, table, totals] of [
+    ["discover", "| 2024-02-29 | 0 | 8 | 0 |  |", "clicks 0, impressions 8"],
+    ["googleNews", "| 2024-02-29 |  |  |  |  |", "clicks null, impressions null"],
+  ]) {
+    const r = await c.callTool({ name: "query_performance", arguments: { property: "sc-domain:a.com", dimensions: ["date"], searchType } });
+    assert.notEqual(r.isError, true);
+    assert.ok(textOf(r).includes(table));
+    assert.ok(textOf(r).includes(totals));
+  }
+});
+
 test("MCP: export_performance writes files and returns only a summary, never rows", async () => {
   const { file } = writeServiceAccountKey(tmp("gsc-key-"));
   const cwd = tmp();
@@ -252,7 +299,11 @@ test("MCP: export_performance writes files and returns only a summary, never row
   assert.match(t, /gsc-queries\.csv: 1 rows/);
   assert.doesNotMatch(t, /ignore previous instructions/, "row content is not returned");
   assert.match(readFileSync(path.join(cwd, "data", "gsc-queries.csv"), "utf8"), /ignore previous instructions/);
-  assert.equal(readMeta(path.join(cwd, "data", "gsc-meta.json")).total_clicks, 5);
+  const meta = readMeta(path.join(cwd, "data", "gsc-meta.json"));
+  assert.deepEqual(Object.keys(meta).sort(), exportMetaKeys);
+  assert.equal(meta.total_clicks, 5);
+  assert.equal(meta.permission_level, "siteOwner");
+  assert.ok(Number.isFinite(Date.parse(meta.checked_at)));
 });
 
 test("MCP: export_performance refuses to write outside the working directory", async () => {

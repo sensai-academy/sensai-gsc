@@ -24,10 +24,10 @@ export interface Site {
 
 export interface Row {
   keys?: string[];
-  clicks: number;
-  impressions: number;
-  ctr: number;
-  position: number;
+  clicks?: number;
+  impressions?: number;
+  ctr?: number;
+  position?: number;
 }
 
 export interface Filter {
