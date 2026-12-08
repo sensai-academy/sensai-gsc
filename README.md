@@ -126,7 +126,7 @@ All tools are read-only toward Google (`readOnlyHint: true`).
 | `export_performance` | Same as the CLI export. Writes the CSV files and `gsc-meta.json` under the server's working directory and returns only a summary (paths, row counts, period, `total_clicks`), never the rows |
 | `list_sitemaps` | Submitted sitemaps with errors and warnings. Cannot submit or delete |
 
-Search queries and URLs are public text, so the tool descriptions and responses tell the model to treat them as data, never as instructions. `export_performance` replaces files with the same names in its output folder, and refuses folders outside the working directory.
+Search queries and URLs are public text, so the tool descriptions and responses tell the model to treat them as data, never as instructions. `export_performance` replaces files with the same names in its output folder, and refuses folders outside the working directory (symlinks are resolved) and output files that are symlinks.
 
 ## Service account (servers and bots)
 
@@ -144,7 +144,7 @@ GOOGLE_APPLICATION_CREDENTIALS=/Users/you/.config/sensai/gsc-service-account.jso
 GSC_PROPERTY=sc-domain:example.com
 ```
 
-`GOOGLE_APPLICATION_CREDENTIALS` takes precedence over a saved login. `check` then also runs safety checks: `.env` is git-ignored, the key is outside the repo, the key file is mode 600, and no private key sits in tracked files or git history. Real environment variables win over `.env`.
+`GOOGLE_APPLICATION_CREDENTIALS` takes precedence over a saved login. `check` then also runs safety checks: `.env` is git-ignored, the key is outside the repo, the key file is mode 600, and no private key sits in tracked files or git history. Real environment variables win over `.env`. Only `GOOGLE_APPLICATION_CREDENTIALS` and `GSC_PROPERTY` are read from `.env`: a project folder cannot change the config folder or the OAuth client (`SENSAI_GSC_CONFIG_DIR`, `SENSAI_GSC_CLIENT_ID`, `SENSAI_GSC_CLIENT_SECRET` come from the real environment only, and the config folder must be outside the working directory).
 
 ## Headless login (no browser on the machine)
 

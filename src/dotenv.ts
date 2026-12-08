@@ -24,12 +24,20 @@ export function parseDotEnv(text: string): Record<string, string> {
   return out;
 }
 
-/** Loads `<cwd>/.env` into `env`. Variables that are already set always win. Returns the keys that were added. */
+/**
+ * Only these keys may come from a `.env` in the working directory. A project folder is not trusted to redirect
+ * the config folder or to swap the OAuth client, so SENSAI_GSC_CONFIG_DIR, SENSAI_GSC_CLIENT_ID and
+ * SENSAI_GSC_CLIENT_SECRET are read from the real process environment only.
+ */
+export const DOTENV_ALLOWLIST: readonly string[] = ["GOOGLE_APPLICATION_CREDENTIALS", "GSC_PROPERTY"];
+
+/** Loads allowlisted keys from `<cwd>/.env` into `env`. Variables that are already set always win. Returns the keys that were added. */
 export function loadDotEnv(cwd: string, env: Env = process.env): string[] {
   const file = path.join(cwd, ".env");
   if (!existsSync(file)) return [];
   const added: string[] = [];
   for (const [k, v] of Object.entries(parseDotEnv(readFileSync(file, "utf8")))) {
+    if (!DOTENV_ALLOWLIST.includes(k)) continue;
     if (env[k] === undefined || env[k] === "") {
       env[k] = v;
       added.push(k);

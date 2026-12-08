@@ -34,10 +34,10 @@ test("parseDotEnv handles quotes, export, comments", () => {
 
 test("loadDotEnv does not override variables that are already set", () => {
   const dir = tmp();
-  writeFileSync(path.join(dir, ".env"), "GSC_PROPERTY=from-file\nOTHER=1\n");
+  writeFileSync(path.join(dir, ".env"), "GSC_PROPERTY=from-file\nGOOGLE_APPLICATION_CREDENTIALS=/k/key.json\nOTHER=1\n");
   const env = { GSC_PROPERTY: "from-shell" };
   const added = loadDotEnv(dir, env);
-  assert.deepEqual(added, ["OTHER"]);
+  assert.deepEqual(added, ["GOOGLE_APPLICATION_CREDENTIALS"]);
   assert.equal(env.GSC_PROPERTY, "from-shell");
 });
 

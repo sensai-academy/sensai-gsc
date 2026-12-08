@@ -9,4 +9,5 @@ First release.
 - `sensai-gsc check`: access check, property selection, `gsc-meta.json`, and service-account safety checks.
 - `sensai-gsc export`: full paging, `gsc-queries.csv`, `gsc-pages.csv`, `gsc-query-page.csv`, provenance in `gsc-meta.json`; `--demo` synthetic dataset.
 - MCP server (stdio): `list_properties`, `query_performance`, `export_performance`, `list_sitemaps`, all read-only.
+- Hardening: `.env` is limited to an allowlist; the export folder is checked with realpath and symlinked outputs are refused.
 - Read-only by construction: scope `webmasters.readonly`, three API operations, enforced by a test.

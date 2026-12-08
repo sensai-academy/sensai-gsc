@@ -1,6 +1,7 @@
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { UserError } from "./errors.js";
 
 export type Cell = string | number;
 
@@ -21,9 +22,16 @@ export function toCsv(columns: string[], rows: Cell[][], guard = true): string {
   return lines.join("\n") + "\n";
 }
 
-/** UTF-8, no BOM, atomic. */
+/** UTF-8, no BOM, atomic. Refuses to write if the target is an existing symlink. */
 export function writeFileAtomic(file: string, text: string): void {
   mkdirSync(path.dirname(file), { recursive: true });
+  try {
+    if (lstatSync(file).isSymbolicLink()) {
+      throw new UserError(`refusing to write through a symlink: ${file}`, "remove the symlink or choose another --out folder");
+    }
+  } catch (e) {
+    if (e instanceof UserError) throw e; // lstat failing means the file does not exist yet
+  }
   const tmp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
   writeFileSync(tmp, text, "utf8");
   renameSync(tmp, file);

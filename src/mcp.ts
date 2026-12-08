@@ -11,6 +11,7 @@ import type { FetchFn } from "./auth/service-account.js";
 import { describeError, UserError } from "./errors.js";
 import { computeRange, runExport } from "./export.js";
 import { GscClient, type Filter, type Row } from "./gsc/api.js";
+import { realOrSelf } from "./paths.js";
 import { selectProperty } from "./property.js";
 import { VERSION } from "./version.js";
 
@@ -234,13 +235,21 @@ export function createServer(deps: McpDeps): McpServer {
   return server;
 }
 
-/** The export folder must stay inside the working directory. */
+/**
+ * The export folder must stay inside the working directory. Lexical checks are not enough (a symlink inside the
+ * working directory can point anywhere), so the deepest existing ancestor of the target is resolved with realpath
+ * and compared with realpath(cwd). Output files that are symlinks are refused at write time (writeFileAtomic).
+ */
 export function resolveOutDir(cwd: string, out: string): { abs: string; rel: string } {
   if (path.isAbsolute(out)) throw new UserError("out must be a relative folder", "use a name like data or exports/gsc");
   const abs = path.resolve(cwd, out);
-  const rel = path.relative(cwd, abs);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) throw new UserError("out must stay inside the working directory", "use a name like data or exports/gsc");
-  return { abs, rel: rel || "." };
+  const lexical = path.relative(cwd, abs);
+  if (lexical.startsWith("..") || path.isAbsolute(lexical)) throw new UserError("out must stay inside the working directory", "use a name like data or exports/gsc");
+  const inside = path.relative(realOrSelf(cwd), realOrSelf(abs));
+  if (inside.startsWith("..") || path.isAbsolute(inside)) {
+    throw new UserError("out resolves outside the working directory (symlink)", "use a normal folder inside the working directory");
+  }
+  return { abs, rel: lexical || "." };
 }
 
 export async function runMcp(deps: McpDeps): Promise<void> {
