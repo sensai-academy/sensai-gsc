@@ -13,7 +13,7 @@ export class PropertyError extends UserError {
 }
 
 /** Unknown identifier formats are left to Google to validate. */
-function containsUrl(property: string, url: URL): boolean | undefined {
+export function propertyContainsUrl(property: string, url: URL): boolean | undefined {
   if (property.startsWith("sc-domain:")) {
     const domain = property.slice("sc-domain:".length).toLowerCase();
     const host = url.hostname.replace(/\.$/, "");
@@ -27,13 +27,12 @@ function containsUrl(property: string, url: URL): boolean | undefined {
   return undefined;
 }
 
-/** Properties the account can actually read (unverified ones return no data). */
 export async function inspectPropertyUrl(g: GscClient, property: string, inspectionUrl: string, languageCode?: string) {
   const url = new URL(inspectionUrl);
-  if (containsUrl(property, url) === false) {
+  if (propertyContainsUrl(property, url) === false) {
     // A failed property lookup shouldn't mask the URL mismatch.
     const sites = usableSites(await g.listSites().catch(() => []));
-    const match = sites.find((site) => containsUrl(site.siteUrl, url));
+    const match = sites.find((site) => propertyContainsUrl(site.siteUrl, url));
     throw new UserError(`URL ${inspectionUrl} is outside property ${property}.`, match
       ? `Use the matching property ${match.siteUrl}, or inspect a URL under ${property}.`
       : `Select a readable property that covers ${url.hostname}, or inspect a URL under ${property}.`);
@@ -41,6 +40,7 @@ export async function inspectPropertyUrl(g: GscClient, property: string, inspect
   return g.inspectUrl(property, inspectionUrl, languageCode);
 }
 
+/** Properties the account can actually read (unverified ones return no data). */
 export function usableSites(sites: Site[]): Site[] {
   return sites.filter((s) => s.permissionLevel !== "siteUnverifiedUser");
 }

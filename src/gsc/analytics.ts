@@ -149,16 +149,12 @@ export function computeRange(days: number, endOffset: number, now: Date = new Da
   return { startDate: isoDay(end - (days - 1) * day), endDate: isoDay(end) };
 }
 
-/** Cutoff is a Pacific calendar date, not three 24-hour periods in local time. */
-export function finalDataNotice(endDate: string, dataState: string, now: Date) {
+/** Warn on recent user-chosen end dates, not on the unchanged UTC-anchored default. */
+export function finalDataNotice(endDate: string, dataState: string, now: Date, defaultEnd: boolean) {
   if (dataState !== "final") return {};
   const cutoff = computeRange(1, 3, now, true).endDate;
-  const caution = `endDate ${endDate} is less than 3 days old in Pacific Time; even with dataState final, recent dates may be missing or incomplete. For typically final data, use days with the default endOffset or end on ${cutoff} or earlier.`;
-  return { caution, warning: endDate > cutoff ? caution : undefined };
-}
-
-export function finalDataWarning(endDate: string, dataState: string, now: Date = new Date()): string | undefined {
-  return finalDataNotice(endDate, dataState, now).warning;
+  const caution = `endDate ${endDate} is less than 3 days old in Pacific Time; even with dataState final, recent dates may be missing or incomplete. For typically final data, end on ${cutoff} or earlier.`;
+  return { caution, warning: !defaultEnd && endDate > cutoff ? caution : undefined };
 }
 
 export function analyticsRequest(a: SliceInput & { days?: number | undefined; endOffset?: number | undefined }, defaultDays: number, now: Date = new Date()) {
