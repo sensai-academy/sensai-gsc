@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 - 2026-12-09
+
+- Add seven single-task Agent Skills in `skills/`: setup and troubleshooting, a 28-day traffic check with top movers, low-CTR queries at positions 4–15, query-to-page mapping and competing pages, URL Inspection triage, a sitemap check, and large exports analyzed with `analyze_export`. They work in Claude Code, Codex and other Agent Skills clients and ship in the npm package.
+- Add `sensai-gsc skills list` and `sensai-gsc skills install [--agent claude|codex|all] [--project | --dir PATH]`, which copy the skills to `~/.claude/skills` and `~/.agents/skills` (`%USERPROFILE%` on Windows). Claude Code users can also add the repository as a plugin marketplace.
+- Document skill installation for each agent and OS. Course commands, flags, CSV and metadata formats, defaults, MCP tool names, the token path and environment variables are unchanged.
+
 ## 0.4.2 - 2026-12-09
 
 - After browser or headless sign-in, print optional `check` and `export` commands and list the MCP tools. Login saves only the token; run a separate export command or ask the agent to export when you want files. The course commands, flags, defaults, and CSV and metadata formats are unchanged.

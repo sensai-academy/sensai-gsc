@@ -1,0 +1,19 @@
+{
+  "name": "sensai-gsc",
+  "version": "0.5.0",
+  "description": "Agent Skills for the read-only SensAI Google Search Console MCP server: setup, traffic check, low-CTR queries, competing pages, URL Inspection, sitemaps and large exports.",
+  "author": {
+    "name": "SensAI Academy",
+    "url": "https://sensai.io"
+  },
+  "homepage": "https://sensai.io/gsc/",
+  "repository": "https://github.com/sensai-academy/sensai-gsc",
+  "license": "MIT",
+  "keywords": [
+    "google-search-console",
+    "gsc",
+    "seo",
+    "mcp",
+    "skills"
+  ]
+}

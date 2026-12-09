@@ -30,6 +30,10 @@ Reload or fully quit and restart the client. Use [the CLI reference](../../READM
 
 To persist an MCP property default, place `gsc-default-property.json` in `~/.config/sensai` (or your `SENSAI_GSC_CONFIG_DIR` override). See [default precedence](../../README.md#auth_status). Use [`analyze_export`](../../README.md#analyze_export) in MCP-only clients instead of copying CSVs elsewhere.
 
+## Agent Skills
+
+Run `npx @sensaiio/gsc skills install` to copy the bundled skills to `~/.claude/skills` and `~/.agents/skills` for Claude Code and Codex. Restart the agent afterwards. See [Install the Agent Skills](../skills.md) for options, the Claude Code plugin and manual install.
+
 ## Troubleshoot
 
 - **MCP cannot find Node:** `command -v node` and `command -v npx` in the target shell show where they are. Add the directory containing both to the client's launch `PATH`, or install Node in a path visible to the client. Some clients do not source interactive shell startup files.

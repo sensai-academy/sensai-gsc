@@ -30,6 +30,10 @@ Use [the CLI reference](../../README.md#cli-reference) for JSON querying and ins
 
 To persist an MCP property default, place `gsc-default-property.json` in `~/.config/sensai` (or your `SENSAI_GSC_CONFIG_DIR` override). See [default precedence](../../README.md#auth_status). Use [`analyze_export`](../../README.md#analyze_export) in MCP-only clients instead of copying CSVs elsewhere.
 
+## Agent Skills
+
+Run `npx @sensaiio/gsc skills install` to copy the bundled skills to `~/.claude/skills` and `~/.agents/skills` for Claude Code and Codex. Restart the agent afterwards. See [Install the Agent Skills](../skills.md) for options, the Claude Code plugin and manual install.
+
 ## Troubleshoot
 
 - **GUI client cannot find Node:** `command -v node` and `command -v npx` in Terminal show the paths. The app launched from Finder may not inherit your shell's `PATH`, especially with a Node version manager. Use the paths from a system-wide Node install, or give the client an `env.PATH` containing the directory with both `node` and `npx` as well as normal system directories.

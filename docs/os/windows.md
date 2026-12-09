@@ -30,6 +30,10 @@ Reload or fully quit and restart the client. Use [the CLI reference](../../READM
 
 To persist an MCP property default, place `gsc-default-property.json` in `%USERPROFILE%\.config\sensai` (or your `SENSAI_GSC_CONFIG_DIR` override) for a native Windows server. A WSL server uses its Linux home. See [default precedence](../../README.md#auth_status). Pass the path returned by the server directly to [`analyze_export`](../../README.md#analyze_export), including when it uses Windows separators.
 
+## Agent Skills
+
+Run `npx @sensaiio/gsc skills install` to copy the bundled skills to `%USERPROFILE%\.claude\skills` and `%USERPROFILE%\.agents\skills` for Claude Code and Codex. In WSL, run it inside WSL for agents that run there. Restart the agent afterwards. See [Install the Agent Skills](../skills.md) for options, the Claude Code plugin and manual install.
+
 ## Troubleshoot
 
 - **Command not found:** run `where.exe node` and `where.exe npx` in the same Windows account. Add the Node install directory to `Path` (System Properties → Environment Variables) if needed and restart the client. If the client cannot find `cmd`, use its absolute location; double backslashes in JSON.

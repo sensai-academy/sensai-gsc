@@ -84,6 +84,10 @@ try {
     } finally {
       await client.close();
     }
+    const skillsHome = path.join(root, `skills-${launchers.findIndex((l) => l.shell === shell)}`);
+    assert.match(run("skills", "list"), /gsc-traffic-check/);
+    assert.match(run("skills", "install", "--dir", skillsHome), /installed gsc-setup/);
+    assert.match(readFileSync(path.join(skillsHome, "gsc-traffic-check", "SKILL.md"), "utf8"), /^---\r?\nname: gsc-traffic-check\r?\n/);
     console.log(`Packed CLI and MCP passed via ${shell}`);
   }
 } finally {
