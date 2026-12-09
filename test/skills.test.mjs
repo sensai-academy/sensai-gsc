@@ -14,7 +14,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const skillsDir = path.join(root, "skills");
 const cli = path.join(root, "dist", "cli.js");
 const skills = readdirSync(skillsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
-const read = (name) => readFileSync(path.join(skillsDir, name, "SKILL.md"), "utf8");
+const read = (name) => readFileSync(path.join(skillsDir, name, "SKILL.md"), "utf8").replace(/\r\n/g, "\n");
 const frontmatter = (md) => Object.fromEntries((/^---\n([\s\S]*?)\n---\n/.exec(md)?.[1] ?? "").split("\n").map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]));
 
 async function toolSchemas() {
@@ -89,7 +89,7 @@ test("skills install copies the bundled skills and is repeatable", () => {
   const out = run("install");
   for (const dir of [path.join(home, ".claude", "skills"), path.join(home, ".agents", "skills")]) {
     assert.deepEqual(readdirSync(dir).sort(), skills);
-    assert.equal(readFileSync(path.join(dir, "gsc-setup", "SKILL.md"), "utf8"), read("gsc-setup"));
+    assert.equal(readFileSync(path.join(dir, "gsc-setup", "SKILL.md"), "utf8").replace(/\r\n/g, "\n"), read("gsc-setup"));
   }
   assert.match(out, /installed gsc-setup ->/);
   mkdirSync(path.join(home, ".agents", "skills", "other-skill"));
