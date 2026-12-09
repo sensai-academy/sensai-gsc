@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -60,7 +60,7 @@ try {
       assert.match(client.getInstructions() ?? "", /Never read or print OAuth tokens/);
       const { tools } = await client.listTools();
       assert.deepEqual(tools.map((tool) => tool.name).sort(), [
-        "auth_status", "export_performance", "get_property", "get_sitemap", "inspect_url", "list_properties", "list_sitemaps", "query_performance",
+        "analyze_export", "auth_status", "export_performance", "get_property", "get_sitemap", "inspect_url", "list_properties", "list_sitemaps", "query_performance",
       ]);
       const status = await client.callTool({ name: "auth_status", arguments: {} });
       assert.equal(status.isError, undefined);
@@ -69,6 +69,18 @@ try {
       assert.equal(status.structuredContent.tokenFilePresent, true);
       assert.equal(status.structuredContent.verified, false);
       assert.doesNotMatch(JSON.stringify(status), /smoke-fake/);
+      const csv = path.join("data", "gsc-queries.csv");
+      const analysis = await client.callTool({ name: "analyze_export", arguments: { file: csv } });
+      assert.equal(analysis.isError, undefined, JSON.stringify(analysis));
+      assert.deepEqual(analysis.structuredContent.columns, ["clicks", "impressions"]);
+      assert.equal(analysis.structuredContent.current.rows_read, meta.row_counts["gsc-queries.csv"]);
+      assert.equal(analysis.structuredContent.current.mode, "demo");
+      assert.ok(analysis.structuredContent.rows[0][0] > 0);
+      // Use the physical path (macOS /private/var, Windows long names even when cmd uses 8.3).
+      const absolute = await client.callTool({ name: "analyze_export", arguments: { file: path.join(realpathSync.native(cwd), csv) } });
+      assert.deepEqual(absolute.structuredContent, analysis.structuredContent);
+      const escaped = await client.callTool({ name: "analyze_export", arguments: { file: path.resolve(cwd, "../escape.csv") } });
+      assert.equal(escaped.isError, true);
     } finally {
       await client.close();
     }

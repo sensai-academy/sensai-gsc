@@ -27,6 +27,8 @@ Run login as the same account that runs the client. The server uses stdio. Reloa
 
 Use [the CLI reference](../../README.md#cli-reference) for JSON querying and inspection without an MCP client, or see the [read-only API coverage](../api-coverage.md).
 
+To persist an MCP property default, place `gsc-default-property.json` in `~/.config/sensai` (or your `SENSAI_GSC_CONFIG_DIR` override). See [default precedence](../../README.md#auth_status). Use [`analyze_export`](../../README.md#analyze_export) in MCP-only clients instead of copying CSVs elsewhere.
+
 ## Troubleshoot
 
 - **GUI client cannot find Node:** `command -v node` and `command -v npx` in Terminal show the paths. The app launched from Finder may not inherit your shell's `PATH`, especially with a Node version manager. Use the paths from a system-wide Node install, or give the client an `env.PATH` containing the directory with both `node` and `npx` as well as normal system directories.
