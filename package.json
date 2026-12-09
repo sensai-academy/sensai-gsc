@@ -1,6 +1,6 @@
 {
   "name": "@sensaiio/gsc",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "mcpName": "io.github.sensai-academy/sensai-gsc",
   "description": "Read-only Google Search Console for AI agents: one-command login, MCP server and CSV export with provenance. By SensAI Academy.",
   "type": "module",

@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.4.0 - Unreleased
+## 0.4.1 - Unreleased
+
+- Tell MCP agents to pass the exact property when the user names a site, or use a known default. If no default exists, ambiguous calls list the readable choices. URL Inspection can infer a unique covering property when neither an explicit property nor a configured default is available.
+- Keep the UTC-anchored course export window unchanged and stop warning about its default end date. User-selected recent end dates still warn against the Pacific reporting cutoff.
+- Explain that `auth_status.verified: false` describes a local-only credential check, not a Google rejection. Use `list_properties` for a live access check.
+
+## 0.4.0 - 2026-12-09
 
 - Add the read-only MCP tool `analyze_export` for filtering, grouping, aggregate metrics, distinct counts, ranking, and comparing two exported periods without a shell or Google calls.
 - Label capped MCP query pages as truncated previews, count omitted rows and suggest the equivalent `export_performance` call.
