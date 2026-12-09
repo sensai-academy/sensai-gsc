@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 - unreleased
+## 0.6.0 - 2026-12-09
 
 - Add `sensai-gsc install`, a single setup command for any agent: `npx -y @sensaiio/gsc install`. It signs in if needed, using the same read-only flow as `auth login`; it fetches no data and writes no CSVs. Then it detects Claude Code, Codex, Claude Desktop, Cursor, VS Code and Windsurf on macOS, Windows and Linux, asks which ones to connect (all selected by default), and adds the `gsc` MCP server. Claude Code and Codex are set up through their own CLIs. The other clients get a merged JSON or TOML entry, with a backup made first. Existing `gsc` entries are never replaced, and running the command again changes nothing. Native Windows uses the `cmd /c` wrapper.
 - Flags: `--yes`, `--client NAME` (repeatable), `--dry-run`, `--no-login`, plus `--no-browser` and `--client-secret` for sign-in.
