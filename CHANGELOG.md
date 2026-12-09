@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.2 - Unreleased
+## 0.4.2 - 2026-12-09
 
 - After browser or headless sign-in, print optional `check` and `export` commands and list the MCP tools. Login saves only the token; run a separate export command or ask the agent to export when you want files. The course commands, flags, defaults, and CSV and metadata formats are unchanged.
 
