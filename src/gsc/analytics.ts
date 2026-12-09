@@ -76,10 +76,15 @@ export function pacificDay(now: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+export const analyticsScope = z.enum(["overall", "generativeAi"]);
+const AI_SCOPE_START = "2026-05-18";
+const AI_SCOPE_TOO_EARLY = `generativeAi data starts on ${AI_SCOPE_START}; choose a later date range`;
+const defaultDimensions = (scope: SliceInput["scope"]) => scope === "generativeAi" ? [] : ["query"];
+
 export const sliceFields = z.strictObject({
   startDate: calendarDate.optional().describe("Inclusive YYYY-MM-DD (Pacific Time); use with endDate for exact dates and previous comparison periods."),
   endDate: calendarDate.optional().describe("Inclusive YYYY-MM-DD (Pacific Time); requires startDate. Dates less than 3 days old may be incomplete even with dataState final."),
-  dimensions: z.array(z.enum([...filterDimension.options, "date", "hour"])).optional().describe("Group by these dimensions in order (default [\"query\"]; [] for totals). Use searchAppearance alone. Group by hour with hourly_all, without date (the hour key already includes the date)."),
+  dimensions: z.array(z.enum([...filterDimension.options, "date", "hour"])).optional().describe("Group by these dimensions in order (default [\"query\"], or [] for generativeAi; [] requests totals). Use searchAppearance alone. Group by hour with hourly_all, without date (the hour key already includes the date)."),
   filters: z.array(filter).optional().describe("Shorthand for one AND group; don't combine with dimensionFilterGroups"),
   dimensionFilterGroups: z.array(z.strictObject({
     groupType: z.literal("and").default("and").describe("Google only supports and, not or"),
@@ -87,15 +92,16 @@ export const sliceFields = z.strictObject({
     filterLists: z.array(filterList).optional().describe("Exact match on any of expressions for country or device"),
   })).optional().describe("Every group must match"),
   searchType: z.enum(["web", "image", "video", "news", "discover", "googleNews", "webMultimodal"]).optional().describe("Default web"),
+  scope: analyticsScope.optional().describe("Default overall (includes AI). Use generativeAi for AI Overviews / AI Mode or Discover AI features; web, webMultimodal or discover only, starting 2026-05-18, without queries or position."),
   aggregationType: z.enum(["auto", "byPage", "byProperty", "byNewsShowcasePanel"]).optional().describe("Default auto. Page-level totals can exceed property-level totals; compare like aggregations. byProperty cannot be used with page grouping/filtering, discover or googleNews."),
   dataState: z.enum(["final", "all", "hourly_all"]).optional().describe("Default final; all includes recent partial days; hourly_all includes recent partial hours (up to 10 days, use endOffset 0 for latest)"),
 });
 
 export type SliceInput = z.output<typeof sliceFields>;
 
-export function validateSlice(a: SliceInput, ctx: z.RefinementCtx): void {
-  const issue = (field: keyof SliceInput, message: string) => ctx.addIssue({ code: "custom", path: [field], message });
-  const dims = a.dimensions ?? ["query"];
+export function validateSlice(a: SliceInput & { orderBy?: z.output<typeof orderByField> }, ctx: z.RefinementCtx): void {
+  const issue = (field: keyof typeof a, message: string) => ctx.addIssue({ code: "custom", path: [field], message });
+  const dims = a.dimensions ?? defaultDimensions(a.scope);
   const groups = a.dimensionFilterGroups ?? [];
   const filters = a.filters ?? groups.flatMap((g) => g.filters ?? []);
   const filterField = a.filters ? "filters" : "dimensionFilterGroups";
@@ -109,6 +115,23 @@ export function validateSlice(a: SliceInput, ctx: z.RefinementCtx): void {
     if (a.startDate > a.endDate) issue("endDate", "startDate must be on or before endDate; pass the earlier date as startDate");
     const today = pacificDay(new Date());
     if (a.endDate > today) issue("endDate", `startDate and endDate must not be in the future (Pacific Time); choose ${today} or earlier, or use days with the default endOffset for final data`);
+  }
+  if (a.scope === "generativeAi") {
+    if (a.endDate && a.endDate < AI_SCOPE_START) issue("endDate", AI_SCOPE_TOO_EARLY);
+    if (a.searchType && !["web", "webMultimodal", "discover"].includes(a.searchType)) {
+      issue("searchType", "generativeAi scope requires web, webMultimodal or discover");
+    }
+    for (const dimension of ["query", "searchAppearance", "brandedClassification"]) {
+      if (dims.includes(dimension)) issue("dimensions", `generativeAi scope does not support grouping by ${dimension}; use page, date or country, or [] for totals`);
+      if (filters.some((f) => f.dimension === dimension)) issue(filterField, `generativeAi scope does not support ${dimension} filters`);
+    }
+    if (a.searchType === "discover") {
+      if (dims.includes("device")) issue("dimensions", "Discover does not support device grouping; use page, date or country");
+      if (filters.some((f) => f.dimension === "device") || groups.some((g) => g.filterLists?.some((f) => f.dimension === "device"))) {
+        issue(filterField, "Discover does not support device filters");
+      }
+    }
+    if (a.orderBy?.metric === "position") issue("orderBy", "generativeAi scope has no position metric; order by clicks, impressions or CTR instead");
   }
   if (new Set(dims).size !== dims.length) issue("dimensions", "Dimensions must be unique");
   if (dims.includes("searchAppearance") && dims.length > 1) issue("dimensions", "Group by searchAppearance alone, then filter by that value to group by other dimensions");
@@ -164,14 +187,22 @@ export function analyticsRequest(a: SliceInput & { days?: number | undefined; en
     computeRange(a.days ?? defaultDays, a.endOffset ?? 3, now, fresh);
   const dimensionFilterGroups: NonNullable<AnalyticsRequest["dimensionFilterGroups"]> = a.dimensionFilterGroups ??
     (a.filters?.length ? [{ groupType: "and", filters: a.filters }] : []);
-  return {
+  let scopeWarning: string | undefined;
+  if (a.scope === "generativeAi" && range.startDate < AI_SCOPE_START) {
+    if (range.endDate < AI_SCOPE_START) throw new UserError(AI_SCOPE_TOO_EARLY);
+    scopeWarning = `generativeAi data starts on ${AI_SCOPE_START}; startDate ${range.startDate} was moved to ${AI_SCOPE_START}.`;
+    range.startDate = AI_SCOPE_START;
+  }
+  const req = {
     ...range,
     type: a.searchType ?? "web",
     dataState: a.dataState ?? "final",
+    ...(a.scope ? { scope: a.scope } : {}),
     ...(a.aggregationType ? { aggregationType: a.aggregationType } : {}),
     ...(dimensionFilterGroups.length ? { dimensionFilterGroups } : {}),
-    dimensions: a.dimensions ?? ["query"],
+    dimensions: a.dimensions ?? defaultDimensions(a.scope),
   } satisfies AnalyticsRequest;
+  return { req, scopeWarning };
 }
 
 export const metricColumns = ["clicks", "impressions", "ctr", "position"] as const;
@@ -198,14 +229,17 @@ export async function queryTotals(gsc: GscClient, property: string, { dimensions
   });
   const total = rows[0];
   const metric = (key: typeof metricColumns[number]) => total ? total[key] ?? null : 0;
-  if (!hourly || !total) return { clicks: metric("clicks"), impressions: metric("impressions"), ctr: metric("ctr"), position: metric("position") };
+  if (!hourly || !total) return {
+    clicks: metric("clicks"), impressions: metric("impressions"), ctr: metric("ctr"),
+    position: base.scope === "generativeAi" ? null : metric("position"),
+  };
 
   const sum = (key: "clicks" | "impressions") => rows.every((r) => r[key] !== undefined)
     ? rows.reduce((n, r) => n + (r[key] ?? 0), 0) : null;
   const clicks = sum("clicks");
   const impressions = sum("impressions");
   const ctr = clicks === null || impressions === null ? null : impressions ? clicks / impressions : 0;
-  const position = impressions && rows.every((r) => !r.impressions || r.position !== undefined)
+  const position = base.scope !== "generativeAi" && impressions && rows.every((r) => !r.impressions || r.position !== undefined)
     ? rows.reduce((n, r) => n + (r.impressions ?? 0) * (r.position ?? 0), 0) / impressions : null;
   return { clicks, impressions, ctr, position };
 }

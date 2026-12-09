@@ -3,7 +3,7 @@ import { z } from "zod";
 import { analyticsRequest, computeRange, metricColumns as COLS, queryTotals, relativeRange, rowCells, sliceFields, validateSlice, type Totals } from "./gsc/analytics.js";
 import { csvRows, toCsv, writeFileAtomic, writePagedCsv } from "./csv.js";
 import { generateDemo, DEMO_DATE_FROM, DEMO_DATE_TO, DEMO_PROPERTY } from "./demo.js";
-import { MAX_ROW_LIMIT, type GscClient } from "./gsc/api.js";
+import { MAX_ROW_LIMIT, type AnalyticsRequest, type GscClient } from "./gsc/api.js";
 import { metaPath, readMeta, writeMeta, type Meta } from "./meta.js";
 import { assertNotSymlink, resolveOutDir } from "./paths.js";
 import { selectProperty } from "./property.js";
@@ -31,6 +31,7 @@ export interface ExportSummary {
   date_to: string;
   data_state: string;
   search_type: string;
+  scope?: AnalyticsRequest["scope"];
   total_clicks: number | null;
   out_dir: string;
   files: Record<string, { path: string; rows: number }>;
@@ -38,6 +39,7 @@ export interface ExportSummary {
   synthetic?: true;
   totals?: Totals;
   samples?: Record<string, Sample>;
+  warning?: string;
 }
 
 const datasetName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/, "Use 1–80 letters, digits, hyphens or underscores, starting with a letter or digit")
@@ -123,6 +125,7 @@ export async function runExport(o: ExportOptions): Promise<ExportSummary> {
     synthetic: undefined,
     status: undefined,
     demo_notice: undefined,
+    scope: undefined,
   };
   const previous = readMeta(mp);
   writeMeta(mp, { ...(previous.property === property && previous.mode === "own" ? previous : {}), ...fields });
@@ -145,7 +148,7 @@ export async function runCustomExport(o: Omit<ExportOptions, "days" | "endOffset
   checkPaths();
 
   const now = o.now ?? new Date();
-  const req = analyticsRequest(a, 90, now);
+  const { req, scopeWarning } = analyticsRequest(a, 90, now);
   const pageSize = o.pageSize ?? MAX_ROW_LIMIT;
   const access = await exportAccess(o);
   const totals = await queryTotals(o.gsc, access.property, req);
@@ -168,6 +171,7 @@ export async function runCustomExport(o: Omit<ExportOptions, "days" | "endOffset
     date_to: req.endDate,
     data_state: req.dataState,
     search_type: req.type,
+    ...(req.scope ? { scope: req.scope } : {}),
     dimensions: req.dimensions,
     dimension_filter_groups: req.dimensionFilterGroups ?? [],
     aggregation_type: req.aggregationType ?? "auto",
@@ -187,6 +191,7 @@ export async function runCustomExport(o: Omit<ExportOptions, "days" | "endOffset
     out_dir: rel,
     files: { [csv]: { path: path.join(rel, csv), rows } },
     meta_path: path.join(rel, meta),
+    ...(scopeWarning ? { warning: scopeWarning } : {}),
     ...(o.includeSamples ? { samples: { [csv]: sample(columns, firstRows) } } : {}),
   } satisfies ExportSummary;
 }

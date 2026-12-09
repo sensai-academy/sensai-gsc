@@ -10,7 +10,7 @@
 
 ## What it is
 
-`sensai-gsc` lets you list Search Console properties, query and export performance data, check submitted sitemaps, and inspect Google's indexed version of a URL. Use it as a CLI or connect its local MCP server to Claude Code, Codex, or another MCP client. Keep the metadata JSON alongside an export to verify its property, dates, filters, and totals.
+`sensai-gsc` lets you list Search Console properties, query and export performance data, check submitted sitemaps, and inspect Google's indexed version of a URL. Use it as a CLI or connect its local MCP server to Claude Code, Codex, or another MCP client. Keep the metadata JSON alongside an export to verify its property, dates, filters, and totals. Report on [AI feature traffic](#ai-performance) or use exact IDs for [social platform properties](#list_properties).
 
 [One-command install](#install-and-quick-start) · [Set up MCP](#connect-an-mcp-client) · [Agent Skills](#agent-skills) · [MCP tool reference](#mcp-tools-reference) · [CLI reference](#cli-reference) · [Output files](#output-files-and-metadata) · [Agent recipes](docs/agents.md) · [Troubleshooting](#troubleshooting)
 
@@ -51,7 +51,7 @@ To do it step by step instead:
 
 The Google consent screen asks only for read-only Search Console access. Revoke access with `auth logout` or in [Google Account permissions](https://myaccount.google.com/permissions). The bundled client works by default; to use your own Google Desktop OAuth client, pass `--client-secret <absolute-path>` to `auth login`.
 
-`check` lists readable properties and skips unverified ones. It confirms the selected property and writes `data/gsc-meta.json` if you have one readable property or select one explicitly. If there are several and none is selected, `check` exits successfully, prints a runnable example and a `.env` alternative, and leaves metadata untouched. An explicitly selected property that isn't readable fails.
+`check` lists readable properties and skips unverified ones. It confirms the selected property and writes `data/gsc-meta.json` if you have one readable property or select one explicitly. For platform entries it displays the platform and any handle alongside the exact ID. If there are several and none is selected, `check` exits successfully, prints a runnable example and a `.env` alternative, and leaves metadata untouched. An explicitly selected property that isn't readable fails.
 
 Try the deterministic synthetic dataset without signing in:
 
@@ -163,11 +163,11 @@ MCP property precedence is explicit `property` → `GSC_PROPERTY` → remembered
 
 ### `list_properties`
 
-Pass `{}` to list readable properties. Set `includeUnverified: true` to see unverified entries too. Structured fields: `auth` (credential label) and `properties` (array of `{siteUrl, permissionLevel}`).
+Pass `{}` to list readable properties. Set `includeUnverified: true` to see unverified entries too. Structured fields: `auth` (credential label) and `properties` (array of `{siteUrl, permissionLevel}`). Entries for social profiles can include `platformProperty: {platform, handle}` (YouTube, Instagram, TikTok, or X; handle may be absent). The exact `sc-creator-profile:` ID from `siteUrl` works for performance calls, exports and default-property settings.
 
 ### `get_property`
 
-Pass the exact `property`, or omit it to use the MCP default. Returns `structuredContent.property` with Google's `siteUrl` and `permissionLevel` for that property.
+Pass the exact `property`, or omit it to use the MCP default. Returns `structuredContent.property` with Google's `siteUrl`, `permissionLevel` and optional `platformProperty`.
 
 ### `query_performance`
 
@@ -177,7 +177,7 @@ Accepts the [shared analytics inputs](#shared-analytics-inputs) plus:
 |---|---|---|---|
 | `rowLimit` | integer | `100` | `1`–`25000`, rows per page. |
 | `startRow` | integer | `0` | Zero-based offset, `0`–`2147483647`. |
-| `orderBy` | object | Omitted (Google order) | `{ "metric": "impressions", "direction": "desc" }` for example. Metrics: `clicks`, `impressions`, `ctr`, `position`; direction: `asc` or `desc` (default). |
+| `orderBy` | object | Omitted (Google order) | `{ "metric": "impressions", "direction": "desc" }` for example. Metrics: `clicks`, `impressions`, `ctr`, `position` (not with `generativeAi`); direction: `asc` or `desc` (default). |
 
 ```json
 {"property":"sc-domain:example.com","days":28,"dimensions":["country","device"],"filters":[{"dimension":"page","operator":"contains","expression":"/blog/"}],"rowLimit":20}
@@ -188,7 +188,7 @@ Returns a text summary and structured rows without duplicating them in text. Goo
 | Structured fields | Meaning |
 |---|---|
 | `property`, `startDate`, `endDate`, `type`, `dataState`, `dimensions` | The property and resolved request; `type` is the output key for `searchType`. |
-| `aggregationType`, `dimensionFilterGroups` | Included when sent in the request; shorthand `filters` is normalized to an AND group. |
+| `scope`, `aggregationType`, `dimensionFilterGroups` | Included when sent in the request; shorthand `filters` is normalized to an AND group. |
 | `responseAggregationType`, `metadata` | Present if returned by Google. `metadata` can identify the first incomplete date (`first_incomplete_date`) or hour (`first_incomplete_hour`). |
 | `columns`, `rows` | Column names and returned rows as arrays in that order: requested dimensions, then `clicks`, `impressions`, `ctr`, `position`. |
 | `totals` | Whole-period `{clicks, impressions, ctr, position}` for the same filters and aggregation. Hourly requests roll up hour-only rows; other requests use a separate ungrouped query. |
@@ -227,7 +227,7 @@ Read an exported CSV without a shell or Google credentials. Pass `file` from `ex
 - `groupBy`: CSV columns in output order (default `[]`, one rollup). `aggregates`: named `sum` and `avg` of numeric columns, `countDistinct` of a column, `count` of rows, `weightedPosition` (impression-weighted), or `ctr` (sum of clicks divided by impressions). Default: sum `clicks` and `impressions`. Blank metrics are skipped; a rate is null without valid pairs with positive impressions. A sum of rows with all blanks is null, not zero.
 - `filters` (before grouping) and `having` (after grouping or comparison) are AND lists of `{column, op, value}` with `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains` or `notContains`. Use numbers for metric comparisons and strings for text (case-sensitive). Missing values don't match.
 - `sort` accepts an output column and `desc` (top, default) or `asc` (bottom); default sort is first aggregate descending. `limit` is 1–100 (default 20). Use `nextOffset` for another page of the sorted groups. `groups_matched` and input rows read/matched count the entire analysis, even when output rows are capped.
-- `compareTo`: path of an **earlier non-overlapping** export made with the same property, search type, data state, columns, aggregation and filters. Groups present in either period are included. Each named aggregate gets `<alias>_previous` and `<alias>_delta` (current minus previous). Absent groups contribute zero counts/sums and null rates/averages; use a `count` aggregate to distinguish missing groups from rows with zero traffic. Choose equal-length periods for a fair comparison.
+- `compareTo`: path of an **earlier non-overlapping** export made with the same property, search type, scope, data state, columns, aggregation and filters. Groups present in either period are included. Each named aggregate gets `<alias>_previous` and `<alias>_delta` (current minus previous). Absent groups contribute zero counts/sums and null rates/averages; use a `count` aggregate to distinguish missing groups from rows with zero traffic. Choose equal-length periods for a fair comparison.
 
 Returns a compact table and `structuredContent` with `columns`, `rows`, `current`/`previous` source provenance, `groups_matched`, `offset`, `nextOffset`, and truncation details when the table hits the byte cap. Results cover exported rows, not unseen or anonymized Google data. See the [agent recipes](docs/agents.md#cannibalization-without-a-shell).
 
@@ -269,7 +269,7 @@ Returns a Markdown summary of type, submission/download times, pending state, er
 {"property":"sc-domain:example.com","inspectionUrl":"https://example.com/blog/","languageCode":"en-US"}
 ```
 
-Returns a Markdown summary of Google's indexed verdict, coverage, last crawl time, and Google canonical URL. Structured fields: `property`, `inspectionUrl`, and Google's [`inspectionResult`](https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect#response-body) when present. The full Google result is preserved, including `indexStatusResult`, `inspectionResultLink`, `ampResult`, `richResultsResult`, and deprecated `mobileUsabilityResult` if present. If the URL is outside the chosen property, the tool suggests a matching readable property when available. This is not a live test or a way to request indexing.
+Returns a Markdown summary of Google's indexed verdict, coverage, last crawl time, and Google canonical URL. Structured fields: `property`, `inspectionUrl`, and Google's [`inspectionResult`](https://developers.google.com/webmaster-tools/v1/urlInspection.index/inspect#response-body) when present. The full Google result is preserved, including `indexStatusResult`, `inspectionResultLink`, `ampResult`, `richResultsResult`, and deprecated `mobileUsabilityResult` if present. If the URL is outside the chosen property, the tool suggests a matching readable property when available. This is not a live test or a way to request indexing. URL Inspection does not apply to `sc-creator-profile:` properties.
 
 ### Shared analytics inputs
 
@@ -282,10 +282,11 @@ All rows in this table are optional. See [property precedence](#auth_status).
 | `endOffset` | integer | `3` | `0`–`30`, days before the relative date anchor. Pacific Time for `0` or fresh data, UTC otherwise; ignored for a complete explicit date pair. |
 | `startDate` | string | Start of relative range | Real `YYYY-MM-DD` calendar date, on or before `endDate`; requires `endDate`. |
 | `endDate` | string | End of relative range | Real `YYYY-MM-DD` calendar date, no later than today in Pacific Time; requires `startDate`. |
-| `dimensions` | string array | `["query"]` for query/custom export | Ordered and unique: `query`, `page`, `country`, `device`, `date`, `searchAppearance`, `hour`, `brandedClassification`. Use `[]` for totals only. Group by `searchAppearance` alone; filter by a returned value to break it down by other dimensions. `hour` requires `hourly_all` (and vice versa); do not combine `hour` with `date`. The default course export uses its three fixed groupings instead. |
+| `dimensions` | string array | `["query"]` for query/custom export (`[]` for `generativeAi`) | Ordered and unique: `query`, `page`, `country`, `device`, `date`, `searchAppearance`, `hour`, `brandedClassification`. Use `[]` for totals only. Group by `searchAppearance` alone; filter by a returned value to break it down by other dimensions. `hour` requires `hourly_all` (and vice versa); do not combine `hour` with `date`. The default course export uses its three fixed groupings instead. |
 | `filters` | filter object array | Omitted (no filters) | Shorthand for one AND group. Mutually exclusive with `dimensionFilterGroups`. |
 | `dimensionFilterGroups` | group object array | Omitted (no groups) | Every group must match; see the nested fields below. Mutually exclusive with `filters`. |
 | `searchType` | string | `"web"` | `web`, `image`, `video`, `news`, `discover`, `googleNews`, `webMultimodal`. Discover and Google News do not have search queries; choose a supported dimension such as `page` or `date`. |
+| `scope` | string | `overall` | `overall` includes all traffic for the search type, including AI. `generativeAi` reports AI-feature traffic only. See [AI performance](#ai-performance). |
 | `aggregationType` | string | Google `auto` (omitted from request) | `auto`, `byPage`, `byProperty`, `byNewsShowcasePanel`. `byProperty` is incompatible with page grouping/filtering, `discover`, and `googleNews`. `byNewsShowcasePanel` requires `discover` or `googleNews` and a `searchAppearance equals NEWS_SHOWCASE` filter, without page grouping/filtering. |
 | `dataState` | string | `"final"` | `final` for finalized data, `all` for recent data including partial days, `hourly_all` for recent hourly data including partial hours (up to 10 days). Use `endOffset: 0` for the latest hours. |
 
@@ -302,13 +303,25 @@ All rows in this table are optional. See [property precedence](#auth_status).
 
 See Google's [Search Analytics request reference](https://developers.google.com/webmaster-tools/v1/searchanalytics/query#request-body) for API-specific restrictions on combinations and values.
 
+### AI performance
+
+For “How much traffic did we get from AI Overviews or AI Mode?”, use `query_performance`:
+
+```json
+{"property":"sc-domain:example.com","scope":"generativeAi","searchType":"web","days":28,"dimensions":[]}
+```
+
+This returns the **combined** AI-feature totals for Web; it does not split AI Overviews from AI Mode. Use `searchType: "discover"` for Discover AI features; `webMultimodal` is also supported. Group by `page`, `date`, `country` or `device` for a breakdown. Discover does not support device grouping or filtering. Dates start on **2026-05-18**: an overlapping request is clamped with a warning and an earlier-only request is rejected. Query, search appearance and branded classification grouping/filtering are unavailable, as is position ranking. Position is `null` in totals, blank in MCP rows and CSV, and absent in raw CLI rows. With no reported AI impressions, Google can return no rows or zero-valued totals/date rows.
+
+Read `structuredContent.totals` for whole-period clicks, impressions and CTR. For AI share, compare to `overall` with the same property, resolved dates, search type, aggregation, data state and filters. Don't add AI totals to overall. For more rows, use `export_performance` with the same scope; explicit scope is saved in the custom `<name>.meta.json`. See [examples for agents](docs/agents.md#ai-feature-traffic-and-platform-properties).
+
 ### Dates, completeness, and limits
 
 - Google interprets report dates in Pacific Time (`America/Los_Angeles`); both ends are inclusive. For “last N days,” prefer `days: N` and leave `endOffset` at `3` unless the user needs a different end date. For previous-period comparisons, pass both `startDate` and `endDate` for each window: `endOffset` cannot go past `30`. Don't use future explicit dates.
 - The course's finalized, nonzero offsets still count from today's **UTC** date. `endOffset: 0`, `dataState: "all"`, and `dataState: "hourly_all"` count from today's **Pacific** date, including during the hours when UTC or the user's local calendar is already a day ahead. For fresh Pacific “today,” use `days: 1`, `endOffset: 0`, `dataState: "all"`; report the resolved date and any incomplete-data metadata. For exact historical dates, pass both endpoints.
 - Final data is typically delayed 2–3 days. Query and export results with `dataState: "final"` warn when a user-selected end date is less than 3 days old in Pacific Time; the default relative end date does not warn. Recent ranges can extend past the last available finalized date; don't interpret missing trailing days as zero. If the user needs fresh data, use `all` or `hourly_all` as appropriate and check `metadata` for incomplete dates/hours when provided. Google generally retains about **16 months**; older dates may return no data. The 500-day limit is for relative ranges, not a guarantee of available history.
 - Google caps requests at **25,000 rows** and [exposes at most about 50,000 rows per day per search type](https://developers.google.com/webmaster-tools/v1/how-tos/all-your-data#data_limits). It can omit lower-ranked rows and does not expose anonymized query strings. Paging or exporting cannot recover data Google does not return.
-- Whole-period totals can exceed sums of grouped rows. Treat missing metrics as unavailable: table/CSV cells are empty, and a totals row with an omitted metric becomes `null` for that metric. If no totals row is returned the total fields are `0`.
+- Whole-period totals can exceed sums of grouped rows. Treat missing metrics as unavailable: table/CSV cells are empty, and a totals row with an omitted metric becomes `null` for that metric. If no totals row is returned the total fields are `0` (AI position remains `null`).
 - Prefer exporting once a slice needs more than a few hundred rows. Each exported dataset has a safety limit of **250,000 rows or 100 pages**; if it is exceeded the export fails instead of publishing a silently truncated dataset. Retry with shorter dates or narrower filters.
 
 ## CLI reference
@@ -343,11 +356,12 @@ Use `sensai-gsc` after a global install, or replace it with `npx @sensaiio/gsc`.
 | `--demo` | Off. Writes the original files with a fixed synthetic property, dates, and data. Does not use real property or range settings. Incompatible with custom-only flags. |
 | `--no-csv-guard` | Off (formula escaping is on). Disables formula escaping only for real legacy or custom CLI exports. |
 | `--name <base>` | Custom only: `gsc-slice` when omitted; same name rules as MCP. |
-| `--dimensions <list>` | Custom only: `query` when omitted. Comma-separated ordered dimensions, or `--dimensions=''` for totals only. |
+| `--dimensions <list>` | Custom only: `query` when omitted, or no grouping with `--scope generativeAi`. Comma-separated ordered dimensions, or `--dimensions=''` for totals only. |
 | `--filter 'dimension operator expression'` | Custom only: no filters by default; repeatable. CLI requires an explicit operator. |
 | `--filter-list 'dimension value,value,...'` | Custom only: no lists by default; repeatable, only `country` or `device`. Each list matches any of its values; different filters and lists are ANDed. |
 | `--dimension-filter-groups <JSON>` | Custom only: exact filter group array. Do not combine with `--filter` or `--filter-list`. |
 | `--search-type <type>` | Custom only: `web`; same values as `searchType`. |
+| `--scope <scope>` | Custom only: `overall` or `generativeAi`. If omitted, uses Google's overall default and leaves metadata unchanged. |
 | `--aggregation-type <type>` | Custom only: Google `auto`; same values and restrictions as `aggregationType`. |
 | `--data-state <state>` | Custom only: `final`; same values as `dataState`. |
 | `--start-date <YYYY-MM-DD>` | Custom only: otherwise use the relative range. Requires `--end-date`. |
@@ -389,17 +403,18 @@ The default export (including `export --demo`) writes these file names and colum
 | `anonymized_queries_note` | Real course export only: Google omits anonymized queries from query rows; whole-period totals may exceed the sum of those rows. |
 | `synthetic`, `demo_notice` | Demo export only: `true` and a warning string that the data is fictional. |
 
-A real `check` saved before any export contains `property`, `mode: "own"`, `auth`, `permission_level`, and `checked_at`. A saved `check --demo` contains `mode: "demo"`, `status: "skipped (mode=demo)"`, and `checked_at`. A check leaves metadata untouched if it has an export timestamp or any course CSV already exists. Use a different `--out` folder to save the check separately.
+A real `check` saved before any export contains `property`, `mode: "own"`, `auth`, `permission_level`, and `checked_at`, plus `platformProperty` when provided for a social profile. A saved `check --demo` contains `mode: "demo"`, `status: "skipped (mode=demo)"`, and `checked_at`. A check leaves metadata untouched if it has an export timestamp or any course CSV already exists. Use a different `--out` folder to save the check separately.
 
 ### Custom exports
 
-`<name>.csv` contains the requested dimensions in order (none for `dimensions: []`), followed by `clicks,impressions,ctr,position`. `ctr` is a ratio, not a percentage; `position` is Google's average position. `<name>.meta.json` does not replace `gsc-meta.json`.
+`<name>.csv` contains the requested dimensions in order (none for `dimensions: []`), followed by `clicks,impressions,ctr,position`. `ctr` is a ratio, not a percentage; `position` is Google's average position (blank for AI scope). `<name>.meta.json` does not replace `gsc-meta.json`.
 
 | Custom metadata fields | Type and meaning |
 |---|---|
 | `property`, `permission_level`, `checked_at`, `retrieved_at`, `tool`, `row_limit`, `date_from`, `date_to`, `auth` | Same meanings and types as the real course export. |
 | `mode` | String: `own`. |
 | `data_state`, `search_type`, `aggregation_type` | Strings: requested values, including effective defaults (`final`, `web`, `auto`). `aggregation_type` isn't Google's resolved response aggregation. |
+| `scope` | `overall` or `generativeAi`, only when explicitly selected. Omission means overall. |
 | `dimensions` | Array of dimension names in CSV order. |
 | `dimension_filter_groups` | Normalized array of group objects (same shape as `dimensionFilterGroups`); `[]` when unfiltered. |
 | `rows`, `row_counts` | Numeric data row count and object `{ "<name>.csv": <count> }`. |
@@ -411,7 +426,7 @@ Both kinds of CSV are UTF-8 without a BOM, comma-delimited, and use LF row endin
 
 | Setting | Purpose |
 |---|---|
-| `GSC_PROPERTY` | Exact name, e.g. `sc-domain:example.com` or `https://example.com/`. `--property` overrides it. |
+| `GSC_PROPERTY` | Exact name, e.g. `sc-domain:example.com`, `https://example.com/` or a `sc-creator-profile:` ID from the property list. `--property` overrides it. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Absolute path to a service-account JSON key. This mode takes precedence over a saved OAuth login. |
 | `SENSAI_GSC_CONFIG_DIR` | Override the login folder with an absolute path outside the working directory. |
 | `SENSAI_GSC_MAX_RESPONSE_BYTES` | Max serialized MCP `query_performance` result size in bytes (default `24576`, configurable from `1024` to `1048576`). Invalid values use the default. Set in the MCP process environment, not `.env`. |
@@ -461,7 +476,7 @@ The tool has no telemetry. It contacts Google for OAuth and Search Console and s
 
 ## FAQ
 
-**Can I get AI Overviews or AI Mode separately from the API?** No. Eligible traffic is counted in `web` totals without a separate API breakdown. Google's Generative AI performance report is UI-only; `webMultimodal` means Lens, Circle to Search, and image uploads, not AI Mode. See [API coverage](docs/api-coverage.md#ai-overviews-ai-mode-and-the-generative-ai-report).
+**Can I get AI Overviews or AI Mode traffic from the API?** Yes, combined: use `scope: "generativeAi"` with `searchType: "web"`. The API does not separate AI Overviews from AI Mode. `webMultimodal` is a search type for Lens, Circle to Search and image uploads, not a way to isolate AI Mode. See [AI performance](#ai-performance).
 
 Refresh tokens are saved in `~/.config/sensai/gsc-token.json` on macOS/Linux (mode `600`) and `%USERPROFILE%\.config\sensai\gsc-token.json` on Windows, unless `SENSAI_GSC_CONFIG_DIR` is set. Access tokens stay in memory. The bundled Google Desktop client is a public client; it contains no user tokens or service-account private keys.
 

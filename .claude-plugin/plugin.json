@@ -1,6 +1,6 @@
 {
   "name": "sensai-gsc",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Agent Skills for the read-only SensAI Google Search Console MCP server: setup, traffic check, low-CTR queries, competing pages, URL Inspection, sitemaps and large exports.",
   "author": {
     "name": "SensAI Academy",

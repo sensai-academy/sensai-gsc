@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 - 2026-12-09
+
+- Query or export Google's generative AI traffic with `scope: "generativeAi"` in MCP and `--scope generativeAi` in the CLI. Analyze named AI exports without a position metric; the original course export is unchanged.
+- Discover YouTube, Instagram, TikTok and X platform properties, display their handles when available, and select or remember their exact `sc-creator-profile:` IDs.
+- Added agent and OS examples for AI traffic and platform properties. OAuth access remains read-only.
+
 ## 0.6.0 - 2026-12-09
 
 - Add `sensai-gsc install`, a single setup command for any agent: `npx -y @sensaiio/gsc install`. It signs in if needed, using the same read-only flow as `auth login`; it fetches no data and writes no CSVs. Then it detects Claude Code, Codex, Claude Desktop, Cursor, VS Code and Windsurf on macOS, Windows and Linux, asks which ones to connect (all selected by default), and adds the `gsc` MCP server. Claude Code and Codex are set up through their own CLIs. The other clients get a merged JSON or TOML entry, with a backup made first. Existing `gsc` entries are never replaced, and running the command again changes nothing. Native Windows uses the `cmd /c` wrapper.

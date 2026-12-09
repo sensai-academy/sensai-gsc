@@ -80,14 +80,17 @@ export async function runCheck(o: CheckOptions): Promise<number> {
     const sites = usableSites(await gsc.listSites());
     if (sites.length) {
       o.log("\n  Properties this account can read:");
-      for (const s of sites) o.log(`    ${s.siteUrl}  (${s.permissionLevel})`);
+      for (const s of sites) {
+        const profile = s.platformProperty;
+        o.log(`    ${s.siteUrl}  (${s.permissionLevel})${profile ? `  ${profile.platform}${profile.handle ? ` ${profile.handle}` : ""}` : ""}`);
+      }
       o.log("");
     }
     const preferred = o.property || o.env.GSC_PROPERTY;
     const example = sites[0];
     if (!preferred && sites.length > 1 && example) {
       const name = example.siteUrl;
-      const arg = /^[a-z0-9._:/-]+$/i.test(name) ? name : `'${name.replaceAll("'", "'\\''")}'`;
+      const arg = /^[a-z0-9._:/@-]+$/i.test(name) ? name : `'${name.replaceAll("'", "'\\''")}'`;
       o.log("  INFO  several properties: choose one for export");
       o.log(`        Next: sensai-gsc check --property ${arg}`);
       o.log(`        Or set GSC_PROPERTY=${name} in .env`);
@@ -100,6 +103,7 @@ export async function runCheck(o: CheckOptions): Promise<number> {
     recordCheck({
       property: chosen.siteUrl,
       permission_level: chosen.permissionLevel,
+      ...(chosen.platformProperty ? { platformProperty: chosen.platformProperty } : {}),
       auth: creds.authId,
       checked_at: new Date().toISOString(),
       mode: "own",

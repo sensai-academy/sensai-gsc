@@ -3,7 +3,7 @@ import path from "node:path";
 import { z } from "zod";
 import { UserError } from "./errors.js";
 import { FILES } from "./export.js";
-import { metricColumns } from "./gsc/analytics.js";
+import { analyticsScope, metricColumns } from "./gsc/analytics.js";
 import { resolveOutDir } from "./paths.js";
 
 const field = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,39}$/);
@@ -37,7 +37,7 @@ const dimensions = z.enum(["query", "page", "country", "device", "searchAppearan
 const metadata = z.object({
   tool: z.string().regex(/^sensai-gsc@/), mode: z.enum(["own", "demo"]), property: z.string().min(1).max(4096),
   date_from: z.iso.date(), date_to: z.iso.date(), data_state: z.string().min(1).max(40), search_type: z.string().min(1).max(40),
-  dimensions: z.array(dimensions).optional(), aggregation_type: z.string().max(40).optional(),
+  scope: analyticsScope.optional(), dimensions: z.array(dimensions).optional(), aggregation_type: z.string().max(40).optional(),
   dimension_filter_groups: z.array(z.unknown()).optional(), row_counts: z.record(z.string(), z.number().int().min(0).max(250_000)),
 });
 
@@ -217,7 +217,8 @@ function rollup(input: Input, data: ReturnType<typeof openExport>) {
     });
   }
   if (count !== rowCount) throw new UserError(`CSV rows do not match provenance: ${data.file}`);
-  const values = (states?: State[]) => ops.map(({ op }, i) => {
+  const values = (states?: State[]) => ops.map(({ op, index }, i) => {
+    if (data.meta.scope === "generativeAi" && (op === "weightedPosition" || ((op === "sum" || op === "avg") && columns[index] === "position"))) return null;
     const s = states?.[i];
     if (op === "count") return s?.n ?? 0;
     if (op === "countDistinct") return s?.seen?.size ?? 0;
@@ -247,8 +248,8 @@ export function analyzeExport(cwd: string, input: Input) {
   const other = input.compareTo ? openExport(cwd, input.compareTo) : undefined;
   if (other) {
     const signature = (s: typeof source) => JSON.stringify([s.meta.mode, s.meta.property, s.meta.search_type, s.meta.data_state, s.columns,
-      s.meta.aggregation_type ?? "auto", s.meta.dimension_filter_groups ?? []]);
-    if (signature(source) !== signature(other)) throw new UserError("Comparison requires matching property, mode, search type, data state, CSV columns, aggregation type and export filters");
+      s.meta.scope ?? "overall", s.meta.aggregation_type ?? "auto", s.meta.dimension_filter_groups ?? []]);
+    if (signature(source) !== signature(other)) throw new UserError("Comparison requires matching property, mode, search type, data state, scope, CSV columns, aggregation type and export filters");
     if (other.meta.date_to >= source.meta.date_from) throw new UserError("compareTo must end before the current export begins; use two non-overlapping date periods");
   }
   const current = rollup(input, source);
@@ -279,7 +280,8 @@ export function analyzeExport(cwd: string, input: Input) {
   });
   const provenance = (s: typeof source, rows_matched: number) => ({
     file: s.file, property: s.meta.property, mode: s.meta.mode, date_from: s.meta.date_from, date_to: s.meta.date_to,
-    search_type: s.meta.search_type, data_state: s.meta.data_state, rows_read: s.rowCount, rows_matched,
+    search_type: s.meta.search_type, data_state: s.meta.data_state, ...(s.meta.scope ? { scope: s.meta.scope } : {}),
+    rows_read: s.rowCount, rows_matched,
   });
   return {
     current: provenance(source, current.matched), ...(other && previous ? { previous: provenance(other, previous.matched) } : {}),

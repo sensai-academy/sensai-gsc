@@ -12,8 +12,11 @@ export class PropertyError extends UserError {
   }
 }
 
+export const PLATFORM_PROPERTY_PREFIX = "sc-creator-profile:";
+
 /** Unknown identifier formats are left to Google to validate. */
 export function propertyContainsUrl(property: string, url: URL): boolean | undefined {
+  if (property.startsWith(PLATFORM_PROPERTY_PREFIX)) return false;
   if (property.startsWith("sc-domain:")) {
     const domain = property.slice("sc-domain:".length).toLowerCase();
     const host = url.hostname.replace(/\.$/, "");
@@ -28,6 +31,9 @@ export function propertyContainsUrl(property: string, url: URL): boolean | undef
 }
 
 export async function inspectPropertyUrl(g: GscClient, property: string, inspectionUrl: string, languageCode?: string) {
+  if (property.startsWith(PLATFORM_PROPERTY_PREFIX)) {
+    throw new UserError("URL Inspection is not applicable to platform properties", "Use a readable domain or URL-prefix property that covers the URL.");
+  }
   const url = new URL(inspectionUrl);
   if (propertyContainsUrl(property, url) === false) {
     // A failed property lookup shouldn't mask the URL mismatch.

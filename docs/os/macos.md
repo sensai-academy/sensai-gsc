@@ -38,6 +38,8 @@ Use [the CLI reference](../../README.md#cli-reference) for JSON querying and ins
 
 To persist an MCP property default, place `gsc-default-property.json` in `~/.config/sensai` (or your `SENSAI_GSC_CONFIG_DIR` override). See [default precedence](../../README.md#auth_status). Use [`analyze_export`](../../README.md#analyze_export) in MCP-only clients instead of copying CSVs elsewhere.
 
+For AI Overviews / AI Mode traffic, use `npx @sensaiio/gsc query --property sc-domain:example.com --scope generativeAi` or the [MCP examples for AI traffic and social profiles](../agents.md#ai-feature-traffic-and-platform-properties).
+
 ## Agent Skills
 
 Run `npx @sensaiio/gsc skills install` to copy the bundled skills to `~/.claude/skills` and `~/.agents/skills` for Claude Code and Codex. Restart the agent afterwards. See [Install the Agent Skills](../skills.md) for options, the Claude Code plugin and manual install.
