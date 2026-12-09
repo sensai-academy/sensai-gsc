@@ -15,6 +15,17 @@ The MCP server's `instructions` explain when to omit `property`, what to do if a
 
 For unattended jobs, approve the export tool before starting. `export_performance` writes local files and sets `readOnlyHint: false`, so a headless Codex `exec` run with no approval prompt refuses a call that needs approval. Pre-approve only that tool: in Codex, set `approval_mode = "approve"` under `[mcp_servers.gsc.tools.export_performance]`; in Claude Code, use `--allowedTools mcp__gsc__export_performance`. Approve only the tools your job needs. See [headless export approvals](../README.md#approve-exports-in-headless-mcp-clients) for the full configuration. If approval is missing, report that instead of paging thousands of rows into context and rebuilding the CSV by hand.
 
+## Update or diagnose an old version
+
+The `gsc` server is registered as `npx -y @sensaiio/gsc` (Windows: `cmd /c npx -y @sensaiio/gsc`) without a version pin, so it updates when the client restarts the server. The login is kept; don't run `install`, `auth login` or `auth logout` to update. When the user asks to update, or a feature from the [changelog](../CHANGELOG.md) is missing:
+
+1. Find the running version: the client's MCP server list may show `serverInfo.version` (`sensai-gsc`); the tools don't return it. With a shell, compare `npx -y @sensaiio/gsc --version` (run it in the folder the server starts in) with `npm view @sensaiio/gsc version`.
+2. Ask the user to fully quit and reopen the client, or reload its MCP servers. You can't restart the client yourself.
+3. If it's still old, check in this order: a global install (`npm ls -g @sensaiio/gsc`; fix with `npm i -g @sensaiio/gsc@latest` or `npm uninstall -g @sensaiio/gsc`), a project dependency in the server's working folder (`npm ls @sensaiio/gsc`), and a pinned version in the client's `gsc` entry (`claude mcp get gsc`, `codex mcp list`, or the JSON config). Ask before changing global packages or client configs. Last, the npx cache: with the client closed, `npm cache npx ls` and `npm cache npx rm <key>` for the `@sensaiio/gsc` entries (npm 11), or delete the `_npx` folder in `npm config get cache`.
+4. After an update, offer `npx -y @sensaiio/gsc@latest skills install` if the user installed the Agent Skills.
+
+These commands only touch npm and client configuration. Never read the credential folder to check the login; call `auth_status` instead. See [Updating](../README.md#updating).
+
 ## Prompts and tool calls
 
 The JSON below is the argument object, not a JSON-RPC envelope. For “last N days,” prefer `days: N` and leave `endOffset` at `3` for typical final-data availability. An explicit end date within the most recent 2–3 days can request days Google hasn't finalized yet, even if the result is labeled `final`. For previous-period comparisons or reproducible pagination, pass both explicit dates (the `endOffset` cap is `30`). Fixed dates below are illustrative; replace both endpoints with dates still in Google's retention window.

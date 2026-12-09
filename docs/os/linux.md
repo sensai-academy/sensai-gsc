@@ -44,6 +44,12 @@ For AI Overviews / AI Mode traffic, use `npx @sensaiio/gsc query --property sc-d
 
 Run `npx @sensaiio/gsc skills install` to copy the bundled skills to `~/.claude/skills` and `~/.agents/skills` for Claude Code and Codex. Restart the agent afterwards. See [Install the Agent Skills](../skills.md) for options, the Claude Code plugin and manual install.
 
+## Update
+
+The `gsc` entry runs `npx -y @sensaiio/gsc` with no version pin, so restarting the client picks up the latest npm release. Your Google login and client configs stay; there's nothing to reinstall. Check versions with `npx -y @sensaiio/gsc --version` and `npm view @sensaiio/gsc version`.
+
+If the agent still runs an old version: update or remove a global install (`npm ls -g @sensaiio/gsc`, then `npm i -g @sensaiio/gsc@latest` or `npm uninstall -g @sensaiio/gsc`), remove a version pin such as `@sensaiio/gsc@0.6.0` from the client's MCP config, or clear the npx cache. To clear it, quit the agent, run `npm cache npx ls` and `npm cache npx rm <key>` for the `@sensaiio/gsc` entries (npm 11), or delete `~/.npm/_npx`, then reopen the agent. `npm cache clean --force` doesn't clear `_npx` on npm 11. Run `npx -y @sensaiio/gsc@latest skills install` to refresh installed skills. Details: [Updating](../../README.md#updating).
+
 ## Troubleshoot
 
 - **MCP cannot find Node:** `command -v node` and `command -v npx` in the target shell show where they are. Add the directory containing both to the client's launch `PATH`, or install Node in a path visible to the client. Some clients do not source interactive shell startup files.
