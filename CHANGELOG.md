@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 - 2026-12-09
+
+- Add `sensai-gsc install`, a single setup command for any agent: `npx -y @sensaiio/gsc install`. It signs in if needed, using the same read-only flow as `auth login`; it fetches no data and writes no CSVs. Then it detects Claude Code, Codex, Claude Desktop, Cursor, VS Code and Windsurf on macOS, Windows and Linux, asks which ones to connect (all selected by default), and adds the `gsc` MCP server. Claude Code and Codex are set up through their own CLIs. The other clients get a merged JSON or TOML entry, with a backup made first. Existing `gsc` entries are never replaced, and running the command again changes nothing. Native Windows uses the `cmd /c` wrapper.
+- Flags: `--yes`, `--client NAME` (repeatable), `--dry-run`, `--no-login`, plus `--no-browser` and `--client-secret` for sign-in.
+- Add `sensai-gsc uninstall` (also `install --remove`), which removes only the `gsc` entries, with backups first.
+- The summary explains how to restart or verify each client, suggests first prompts and offers `skills install`, which it doesn't run itself. Existing commands, flags, defaults, MCP tool names, the token path and environment variables are unchanged.
+
 ## 0.5.0 - 2026-12-09
 
 - Add seven single-task Agent Skills in `skills/`: setup and troubleshooting, a 28-day traffic check with top movers, low-CTR queries at positions 4–15, query-to-page mapping and competing pages, URL Inspection triage, a sitemap check, and large exports analyzed with `analyze_export`. They work in Claude Code, Codex and other Agent Skills clients and ship in the npm package.

@@ -8,6 +8,16 @@
 4. When you want data files, run `npx.cmd @sensaiio/gsc export` separately. It writes the three CSVs and `data\gsc-meta.json` under your current directory. `check` and `export` both support `--demo` for offline use. CSVs are UTF-8 with LF line endings, including on Windows.
 4. Use `npx.cmd @sensaiio/gsc auth status` to verify access or `npx.cmd @sensaiio/gsc auth logout` to revoke and remove the saved login. The login file is `%USERPROFILE%\.config\sensai\gsc-token.json` (`$env:USERPROFILE` in PowerShell). Never open or share it; deny agent filesystem tools read access to that folder while letting the MCP server use it.
 
+## One-command install
+
+```bash
+npx -y @sensaiio/gsc install
+```
+
+In PowerShell, if script execution is disabled, use `npx.cmd -y @sensaiio/gsc install`.
+
+This signs you in if you aren't signed in yet. Then it adds the `gsc` server to the clients it finds: Claude Code and Codex through their CLIs, and the others through their config files. It asks before changing anything, backs up each file it changes, and never replaces an existing `gsc` entry. Use `--dry-run` to preview the changes, `--yes` to skip the question, and `uninstall` to remove the entries. In WSL, run it inside the distro for clients that run there. Config files on this OS: Claude Desktop `%APPDATA%\Claude\claude_desktop_config.json`, Cursor `%USERPROFILE%\.cursor\mcp.json`, VS Code `%APPDATA%\Code\User\mcp.json`, Windsurf `%USERPROFILE%\.codeium\windsurf\mcp_config.json`, Codex `%USERPROFILE%\.codex\config.toml`. Every entry uses the `cmd /c npx -y @sensaiio/gsc` wrapper, and Claude Code gets `--transport stdio`. The Microsoft Store build of Claude Desktop keeps its config in a different folder, so add the entry there by hand. See [one-command install](../../README.md#one-command-install) for every flag.
+
 ## Connect native Windows clients
 
 `npx` is a batch shim on Windows. The commands below use Microsoft's [`cmd /c`](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd) to start it for stdio clients rather than requiring PowerShell script execution. Run login as the same Windows account first.

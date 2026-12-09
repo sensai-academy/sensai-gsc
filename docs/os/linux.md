@@ -8,6 +8,14 @@
 4. When you want data files, run `npx @sensaiio/gsc export` separately. It writes the three CSVs and `data/gsc-meta.json` under your current directory. `check` and `export` both support `--demo` for offline use. CSVs are UTF-8 with LF line endings on every OS.
 4. Use `npx @sensaiio/gsc auth status` to verify access or `npx @sensaiio/gsc auth logout` to revoke and remove the saved login. OAuth uses `~/.config/sensai/gsc-token.json`. Never open or share it; deny agent filesystem tools read access to that folder while letting the MCP server use it.
 
+## One-command install
+
+```bash
+npx -y @sensaiio/gsc install
+```
+
+This signs you in if you aren't signed in yet. Then it adds the `gsc` server to the clients it finds: Claude Code and Codex through their CLIs, and the others through their config files. It asks before changing anything, backs up each file it changes, and never replaces an existing `gsc` entry. Use `--dry-run` to preview the changes, `--yes` to skip the question, and `uninstall` to remove the entries. On a remote host or in a container, run it where the MCP server runs. Config files on this OS: Claude Desktop `~/.config/Claude/claude_desktop_config.json` (community builds only, if that folder exists), Cursor `~/.cursor/mcp.json`, VS Code `~/.config/Code/User/mcp.json`, Windsurf `~/.codeium/windsurf/mcp_config.json`, Codex `~/.codex/config.toml`. `$XDG_CONFIG_HOME` replaces `~/.config` when set. See [one-command install](../../README.md#one-command-install) for every flag.
+
 ## Connect your client
 
 Run login as the same user and on the same host as the MCP server. In a remote workspace or container, install Node and sign in there if the client launches the server there.

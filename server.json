@@ -8,7 +8,7 @@
     "url": "https://github.com/sensai-academy/sensai-gsc",
     "source": "github"
   },
-  "version": "0.5.0",
+  "version": "0.6.0",
   "icons": [
     {
       "src": "https://sensai.io/new/assets/favicon.svg",
@@ -19,7 +19,7 @@
     {
       "registryType": "npm",
       "identifier": "@sensaiio/gsc",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "transport": {
         "type": "stdio"
       }
