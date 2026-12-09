@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.1 - Unreleased
+## 0.4.1 - 2026-12-09
 
 - Tell MCP agents to pass the exact property when the user names a site, or use a known default. If no default exists, ambiguous calls list the readable choices. URL Inspection can infer a unique covering property when neither an explicit property nor a configured default is available.
 - Keep the UTC-anchored course export window unchanged and stop warning about its default end date. User-selected recent end dates still warn against the Pacific reporting cutoff.
