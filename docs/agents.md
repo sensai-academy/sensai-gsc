@@ -1,6 +1,6 @@
 # Use SensAI GSC from an AI agent
 
-[OS setup](../README.md#install-and-connect-on-your-os) · [Inputs and outputs](../README.md#mcp-tools-reference) · [Dates and limits](../README.md#dates-completeness-and-limits) · [API coverage](api-coverage.md)
+[OS setup](../README.md#install-and-connect-on-your-os) · [Agent Skills](skills.md) · [Inputs and outputs](../README.md#mcp-tools-reference) · [Dates and limits](../README.md#dates-completeness-and-limits) · [API coverage](api-coverage.md)
 
 Have the operator run `npx @sensaiio/gsc auth login` if needed. Login saves the token only; starting MCP and calling `auth_status` with `{}` do not contact Google for Search Console data or write files. Call data tools only when needed for the user's request. To write CSVs, explicitly call `export_performance` or have the operator run `npx @sensaiio/gsc export` as a separate step.
 

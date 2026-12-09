@@ -17,6 +17,7 @@ import { readMeta, metaPath } from "./meta.js";
 import { runMcp } from "./mcp.js";
 import { assertFullPath, resolveOutDir, tokenPath } from "./paths.js";
 import { httpUrl, inspectPropertyUrl, languageCodeField, selectProperty, usableSites } from "./property.js";
+import { installSkills, listBundledSkills, SKILL_AGENTS, skillTargets, type SkillAgent } from "./skills.js";
 import { VERSION } from "./version.js";
 import { windowsBrowserCommand } from "./windows.js";
 import path from "node:path";
@@ -41,6 +42,9 @@ Usage:
   sensai-gsc sitemaps [--property P] [--sitemap-index URL | --feedpath URL]  list or get sitemaps as JSON
   sensai-gsc inspect-url URL [--property P] [--language-code LANG]  indexed URL Inspection result as JSON
   sensai-gsc mcp                                                   start the MCP server (stdio)
+  sensai-gsc skills list                                           list the bundled Agent Skills
+  sensai-gsc skills install [--agent claude|codex|all] [--project | --dir PATH]
+                                                                   copy the skills to ~/.claude/skills and/or ~/.agents/skills
   sensai-gsc --help | --version
 
 With no arguments (and no terminal attached) the MCP server starts, so MCP configs can be:
@@ -262,6 +266,24 @@ For agents (MCP tools):
   return 1;
 }
 
+function skillsCommand(args: string[], cwd: string): number {
+  const [sub, ...rest] = args;
+  if (sub === "list") {
+    for (const s of listBundledSkills()) log(`${s.name}\t${s.description}`);
+    return 0;
+  }
+  if (sub !== "install") throw new UserError(`unknown skills command: ${sub ?? "(none)"}`, "use `sensai-gsc skills list` or `sensai-gsc skills install`");
+  const { values } = parseArgs({ args: rest, options: { agent: { type: "string", default: "all" }, project: { type: "boolean" }, dir: { type: "string" } }, strict: true });
+  const agent = values.agent as string;
+  if (!(SKILL_AGENTS as readonly string[]).includes(agent)) throw new UserError(`unknown --agent ${agent}`, `use one of: ${SKILL_AGENTS.join(", ")}`);
+  if (values.dir !== undefined && values.project) throw new UserError("use either --project or --dir, not both");
+  const targets = values.dir !== undefined ? [path.resolve(cwd, values.dir)] : skillTargets(agent as SkillAgent, values.project === true, cwd);
+  const done = installSkills(targets);
+  for (const d of done) log(`${d.updated ? "updated" : "installed"} ${d.skill} -> ${d.path}`);
+  log("Restart or reload your agent to load the skills. They use the gsc MCP server; see https://github.com/sensai-academy/sensai-gsc/tree/main/skills");
+  return 0;
+}
+
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const env = process.env;
@@ -274,6 +296,8 @@ async function main(): Promise<number> {
   const [command, ...rest] = argv;
   if (command === "--help" || command === "-h" || command === "help") { log(HELP); return 0; }
   if (command === "--version" || command === "-v") { log(VERSION); return 0; }
+
+  if (command === "skills") return skillsCommand(rest, cwd);
 
   loadDotEnv(cwd, env);
 

@@ -1,0 +1,15 @@
+{
+  "name": "sensai-gsc",
+  "description": "Agent Skills for the read-only SensAI Google Search Console MCP server.",
+  "owner": {
+    "name": "SensAI Academy",
+    "url": "https://sensai.io"
+  },
+  "plugins": [
+    {
+      "name": "sensai-gsc",
+      "source": "./",
+      "description": "Agent Skills for the read-only SensAI Google Search Console MCP server."
+    }
+  ]
+}

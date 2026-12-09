@@ -12,7 +12,7 @@
 
 `sensai-gsc` lets you list Search Console properties, query and export performance data, check submitted sitemaps, and inspect Google's indexed version of a URL. Use it as a CLI or connect its local MCP server to Claude Code, Codex, or another MCP client. Keep the metadata JSON alongside an export to verify its property, dates, filters, and totals.
 
-[Set up MCP](#connect-an-mcp-client) · [MCP tool reference](#mcp-tools-reference) · [CLI reference](#cli-reference) · [Output files](#output-files-and-metadata) · [Agent recipes](docs/agents.md) · [Troubleshooting](#troubleshooting)
+[Set up MCP](#connect-an-mcp-client) · [Agent Skills](#agent-skills) · [MCP tool reference](#mcp-tools-reference) · [CLI reference](#cli-reference) · [Output files](#output-files-and-metadata) · [Agent recipes](docs/agents.md) · [Troubleshooting](#troubleshooting)
 
 ## Why read-only
 
@@ -100,6 +100,18 @@ See the OS guides for the [Windows `cmd` wrapper](docs/os/windows.md#connect-nat
 - **Claude Code:** with `claude -p`, use `--allowedTools mcp__gsc__export_performance` to allow just the export tool without a prompt. Replace `gsc` in either client's config if you registered a different server name.
 
 Approve only the tools your job needs. The server still needs write access to its output folder; tool approval does not grant filesystem access.
+
+## Agent Skills
+
+The package includes seven [Agent Skills](skills/README.md) that show your agent how to use the MCP tools for one task each: setup and troubleshooting, a 28-day traffic check, low-CTR queries at positions 4–15, competing pages for the same query, URL Inspection triage, a sitemap check, and large exports analyzed with `analyze_export`. They work in Claude Code, Codex and other agents that read Agent Skills.
+
+Install them for Claude Code and Codex on macOS, Linux or Windows:
+
+```bash
+npx @sensaiio/gsc skills install
+```
+
+This copies the skills to `~/.claude/skills` and `~/.agents/skills` (`%USERPROFILE%` on Windows). Use `--agent claude|codex`, `--project` or `--dir <folder>` to choose where. In Claude Code you can instead run `/plugin marketplace add sensai-academy/sensai-gsc` and then `/plugin install sensai-gsc@sensai-gsc`. See [Install the Agent Skills](docs/skills.md) for each agent and OS. Connect the MCP server first; the skills use it.
 
 ## MCP tools reference
 
@@ -278,6 +290,7 @@ Use `sensai-gsc` after a global install, or replace it with `npx @sensaiio/gsc`.
 | `query` | Search Analytics JSON with the same slice flags as export, plus `--row-limit`, `--start-row`, and `--order-by METRIC[:asc\|desc]`. Returns Google rows, aggregation and freshness metadata, and the next offset. |
 | `sitemaps` | List sitemaps as JSON, optionally `--sitemap-index URL`. `--feedpath URL` returns one sitemap. Both accept `--property ID`. |
 | `inspect-url URL` | Full indexed URL Inspection JSON; accepts `--property ID` and `--language-code LANG`. |
+| `skills list`, `skills install` | `list` prints the bundled Agent Skills. `install` copies them to `~/.claude/skills` and `~/.agents/skills`; `--agent claude\|codex\|all` (default `all`), `--project` installs under the current folder, `--dir <folder>` installs into one folder. Replaces only the bundled `gsc-*` skill folders. See [Install the Agent Skills](docs/skills.md). |
 | `mcp` | Starts the stdio MCP server. With no arguments the CLI starts MCP when stdin isn't a terminal, or prints help when it is. |
 | `--help` (`-h`, `help`), `--version` (`-v`) | Print usage or version and exit. |
 
