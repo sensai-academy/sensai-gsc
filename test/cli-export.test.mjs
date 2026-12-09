@@ -133,6 +133,74 @@ test("CLI: JSON commands cover every documented read endpoint and pass unused fi
   assert.deepEqual(readdirSync(cwd), ["mock-fetch.cjs"], "read commands write no data files");
 });
 
+test("CLI: platform check remembers the exact ID and --scope opts in to a named AI export", () => {
+  const cwd = tmp(), config = tmp();
+  const site = { siteUrl: "sc-creator-profile:instagram.com/example", permissionLevel: "siteRestrictedUser",
+    platformProperty: { platform: "instagram", handle: "example" } };
+  writeFileSync(path.join(config, "gsc-token.json"), JSON.stringify({ type: "authorized_user", client_id: "mock", refresh_token: "mock" }));
+  const mock = path.join(cwd, "mock-fetch.cjs");
+  writeFileSync(mock, `
+    const assert = require("node:assert/strict");
+    const site = ${JSON.stringify(site)};
+    const base = "/webmasters/v3/sites";
+    const exact = base + "/" + encodeURIComponent(site.siteUrl);
+    const reply = (b) => new Response(JSON.stringify(b));
+    global.fetch = async (target, init) => {
+      const url = new URL(target);
+      if (url.hostname === "oauth2.googleapis.com") return reply({ access_token: "mock", expires_in: 3600 });
+      if (url.pathname === base) return reply({ siteEntry: [site, { siteUrl: "sc-domain:other.example", permissionLevel: "siteOwner" }] });
+      if (url.pathname === exact) return reply(site);
+      assert.equal(url.pathname, exact + "/searchAnalytics/query");
+      const b = JSON.parse(init.body);
+      if (b.scope === undefined) {
+        return reply({ rows: [{ keys: b.dimensions?.map(() => "test"), clicks: 4, impressions: 12, ctr: 1/3, position: 2 }] });
+      }
+      assert.equal(b.scope, "generativeAi");
+      assert.equal(b.type, "web");
+      assert.equal(b.startDate, "2026-05-18");
+      assert.equal(b.endDate, "2026-05-22");
+      const row = { clicks: 2, impressions: 8, ctr: 0.25 };
+      if (!b.dimensions?.length) return reply({ rows: [row] });
+      assert.deepEqual(b.dimensions, ["device"]);
+      return reply({ rows: [{ keys: ["MOBILE"], ...row }] });
+    };
+  `);
+  const opts = { flags: ["--require", mock], env: { SENSAI_GSC_CONFIG_DIR: config } };
+  const cli = (...args) => runCli(cwd, args, opts);
+  const platformArgs = ["--property", site.siteUrl];
+  const listed = cli("properties", ...platformArgs);
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.deepEqual(JSON.parse(listed.stdout), site);
+  const checked = cli("check", ...platformArgs);
+  assert.equal(checked.status, 0, checked.stderr || checked.stdout);
+  assert.match(checked.stdout, /sc-creator-profile:instagram\.com\/example.*instagram example/);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(cwd, "data/gsc-meta.json"), "utf8")).platformProperty, site.platformProperty);
+
+  const ai = ["--scope", "generativeAi", "--start-date", "2026-05-01", "--end-date", "2026-05-22"];
+  const query = cli("query", ...platformArgs, ...ai);
+  assert.equal(query.status, 0, query.stderr);
+  assert.match(query.stderr, /moved to 2026-05-18/);
+  const data = JSON.parse(query.stdout);
+  assert.deepEqual(data.dimensions, []);
+  assert.deepEqual(data.rows, [{ clicks: 2, impressions: 8, ctr: 0.25 }]);
+  assert.equal(data.scope, "generativeAi");
+  const exported = cli("export", ...ai, "--dimensions", "device", "--name", "ai-device");
+  assert.equal(exported.status, 0, exported.stderr);
+  assert.match(exported.stderr, /moved to 2026-05-18/);
+  assert.equal(readFileSync(path.join(cwd, "data/ai-device.csv"), "utf8"), "device,clicks,impressions,ctr,position\nMOBILE,2,8,0.25,\n");
+  const meta = JSON.parse(readFileSync(path.join(cwd, "data/ai-device.meta.json"), "utf8"));
+  assert.equal(meta.property, site.siteUrl);
+  assert.equal(meta.scope, "generativeAi");
+  assert.equal(meta.totals.position, null);
+  const legacy = cli("export");
+  assert.equal(legacy.status, 0, legacy.stderr);
+  assert.equal(Object.hasOwn(JSON.parse(readFileSync(path.join(cwd, "data/gsc-meta.json"), "utf8")), "scope"), false);
+  assert.equal(readFileSync(path.join(cwd, "data/gsc-queries.csv"), "utf8"), "query,clicks,impressions,ctr,position\ntest,4,12,0.3333333333333333,2\n");
+  const inspect = cli("inspect-url", "https://instagram.com/example", ...platformArgs);
+  assert.equal(inspect.status, 1);
+  assert.match(inspect.stderr, /URL Inspection is not applicable to platform properties/);
+});
+
 test("CLI: bad filters, dates, names and paths fail before auth; demo stays compatible", () => {
   const cwd = tmp();
   for (const [argv, error] of [
@@ -142,11 +210,18 @@ test("CLI: bad filters, dates, names and paths fail before auth; demo stays comp
     [["--name", "../escape"], /name:/],
     [["--name", "slice", "--out", path.resolve(cwd, "../escape")], /inside the working directory/],
     [["--demo", "--name", "slice"], /--demo cannot be combined/],
+    [["--scope", "generativeAi", "--search-type", "image"], /requires web, webMultimodal or discover/],
+    [["--scope", "generativeAi", "--dimensions", "query"], /does not support grouping by query/],
+    [["--scope", "generativeAi", "--filter", "query contains word"], /does not support query filters/],
+    [["--scope", "generativeAi", "--start-date", "2026-05-01", "--end-date", "2026-05-17"], /data starts on 2026-05-18/],
   ]) {
     const result = run(cwd, argv);
     assert.equal(result.status, 1);
     assert.match(result.stderr, error);
   }
+  const ranked = runCli(cwd, ["query", "--scope", "generativeAi", "--order-by", "position:asc"]);
+  assert.equal(ranked.status, 1);
+  assert.match(ranked.stderr, /has no position metric/);
   assert.deepEqual(readdirSync(cwd), []);
   const demo = run(cwd, ["--demo", "--days", "90", "--end-offset", "3", "--out", "data"]);
   assert.equal(demo.status, 0, demo.stderr);

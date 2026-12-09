@@ -40,6 +40,8 @@ Reload or fully quit and restart the client. Use [the CLI reference](../../READM
 
 To persist an MCP property default, place `gsc-default-property.json` in `%USERPROFILE%\.config\sensai` (or your `SENSAI_GSC_CONFIG_DIR` override) for a native Windows server. A WSL server uses its Linux home. See [default precedence](../../README.md#auth_status). Pass the path returned by the server directly to [`analyze_export`](../../README.md#analyze_export), including when it uses Windows separators.
 
+For AI Overviews / AI Mode traffic, run `npx @sensaiio/gsc query --property sc-domain:example.com --scope generativeAi` in PowerShell, CMD or WSL, or see the [MCP examples for AI traffic and social profiles](../agents.md#ai-feature-traffic-and-platform-properties).
+
 ## Agent Skills
 
 Run `npx @sensaiio/gsc skills install` to copy the bundled skills to `%USERPROFILE%\.claude\skills` and `%USERPROFILE%\.agents\skills` for Claude Code and Codex. In WSL, run it inside WSL for agents that run there. Restart the agent afterwards. See [Install the Agent Skills](../skills.md) for options, the Claude Code plugin and manual install.

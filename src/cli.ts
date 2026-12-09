@@ -36,7 +36,7 @@ Usage:
   sensai-gsc export [--property P] [--days 90] [--end-offset 3] [--out data] [--demo]
                                                                    write gsc-queries.csv, gsc-pages.csv, gsc-query-page.csv, gsc-meta.json
     Custom slice: [--name NAME] [--dimensions query,country] [--filter 'country equals pol' ...]
-                  [--filter-list 'country pol,fra' ...] [--search-type TYPE] [--aggregation-type TYPE]
+                  [--filter-list 'country pol,fra' ...] [--search-type TYPE] [--scope overall|generativeAi] [--aggregation-type TYPE]
                   [--data-state STATE] [--start-date YYYY-MM-DD --end-date YYYY-MM-DD]
                   [--dimension-filter-groups JSON]
     CSV option:   [--no-csv-guard]
@@ -88,7 +88,8 @@ function readLine(prompt: string): Promise<string> {
 function printSummary(s: ExportSummary): void {
   log(`${s.mode === "demo" ? "DEMO (synthetic data, fictional site)" : "Exported"} ${s.property}`);
   log(`  period:       ${s.date_from} to ${s.date_to} (inclusive)`);
-  log(`  data_state:   ${s.data_state}   search_type: ${s.search_type}`);
+  log(`  data_state:   ${s.data_state}   search_type: ${s.search_type}${s.scope ? `   scope: ${s.scope}` : ""}`);
+  if (s.warning) console.error(`  WARN  ${s.warning}`);
   log(`  total_clicks: ${s.total_clicks}`);
   for (const [name, f] of Object.entries(s.files)) log(`  ${f.path}  ${f.rows} rows  (${name})`);
   log(`  provenance:   ${s.meta_path}`);
@@ -114,6 +115,7 @@ const sliceOptions = {
   "filter-list": { type: "string", multiple: true },
   "dimension-filter-groups": { type: "string" },
   "search-type": { type: "string" },
+  scope: { type: "string" },
   "aggregation-type": { type: "string" },
   "data-state": { type: "string" },
   "start-date": { type: "string" },
@@ -135,6 +137,7 @@ function sliceArgs(values: Partial<Record<Exclude<keyof typeof sliceOptions, "fi
     dimensions: values.dimensions === "" ? [] : values.dimensions?.split(",").map((d) => d.trim()),
     ...(groups !== undefined ? { dimensionFilterGroups: groups } : filterLists ? { dimensionFilterGroups: [{ filters, filterLists }] } : { filters }),
     searchType: values["search-type"],
+    scope: values.scope,
     aggregationType: values["aggregation-type"],
     dataState: values["data-state"],
     startDate: values["start-date"],
@@ -191,9 +194,10 @@ async function readCommand(command: string, rest: string[], env: Record<string, 
       rowLimit: number(values["row-limit"]), startRow: number(values["start-row"]),
       orderBy: order ? { metric: order[0], direction: order[1] } : undefined,
     });
+    const { req, scopeWarning } = analyticsRequest(args, 28);
+    if (scopeWarning) console.error(`  WARN  ${scopeWarning}`);
     const g = client();
     const property = await pick(g, values.property);
-    const req = analyticsRequest(args, 28);
     const page = await performancePage(g, property, req, args);
     const startRow = args.startRow ?? 0;
     print({ property, ...req, ...page, rowLimit: args.rowLimit, startRow,

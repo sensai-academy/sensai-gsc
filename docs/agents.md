@@ -19,6 +19,34 @@ For unattended jobs, approve the export tool before starting. `export_performanc
 
 The JSON below is the argument object, not a JSON-RPC envelope. For “last N days,” prefer `days: N` and leave `endOffset` at `3` for typical final-data availability. An explicit end date within the most recent 2–3 days can request days Google hasn't finalized yet, even if the result is labeled `final`. For previous-period comparisons or reproducible pagination, pass both explicit dates (the `endOffset` cap is `30`). Fixed dates below are illustrative; replace both endpoints with dates still in Google's retention window.
 
+### AI feature traffic and platform properties
+
+> How much traffic did we get from AI Overviews / AI Mode, and which pages got it?
+
+Call `query_performance` for combined Web AI traffic (not counts for each feature):
+
+```json
+{"property":"sc-domain:example.com","scope":"generativeAi","searchType":"web","days":28,"dimensions":[]}
+```
+
+Read `structuredContent.totals` for clicks, impressions and CTR. For AI share, make an `overall` call with the same resolved dates, property, type, aggregation, data state and filters. Overall already includes AI. For a breakdown, change `dimensions` to `["page"]`, `["date"]`, `["country"]` or `["device"]` and read rows in `columns` order. `discover` scopes to Discover AI features (no device grouping/filtering); `webMultimodal` is also allowed. The earliest reported date is 2026-05-18; report any clamped range. No query, search appearance or branded classification grouping/filtering, and no position. Missing position is unavailable, not zero; with no reported AI impressions an unpaged response can have empty or zero-valued rows.
+
+For many pages, call `export_performance` and pass the returned CSV path to `analyze_export`, using clicks, impressions or CTR rather than position:
+
+```json
+{"property":"sc-domain:example.com","scope":"generativeAi","searchType":"web","days":28,"dimensions":["page"],"name":"ai-pages"}
+```
+
+CLI equivalents for macOS, Linux and Windows (use `npx @sensaiio/gsc` in place of `sensai-gsc` when not installed globally):
+
+```sh
+sensai-gsc properties
+sensai-gsc query --property sc-domain:example.com --scope generativeAi --search-type web --days 28
+sensai-gsc export --property sc-domain:example.com --scope generativeAi --search-type web --days 28 --dimensions page --name ai-pages
+```
+
+For a social profile, discover it with `list_properties` or `sensai-gsc properties`. Read the optional `platformProperty.platform` and `.handle` to identify a YouTube, Instagram, TikTok or X profile. Pass its exact `sc-creator-profile:` ID to `get_property`, analytics or your default-property setting; don't substitute the public profile URL. Platform properties measure discovery on Google, not that platform's own stats, and don't support URL Inspection. Google may have no data before a property was verified.
+
 ### Top queries
 
 > What were our top 10 web search queries by clicks over the last 28 complete days?
@@ -65,7 +93,7 @@ Read `groups_matched` for the total qualifying query count, not the number of re
 
 > Which pages lost the most clicks in Nov 16–29, 2026 versus Nov 2–15, 2026?
 
-Call `export_performance` twice with equal-length, weekday-aligned finalized ranges and identical dimensions, filters, and search type. Use `startDate` and `endDate` for both windows; even the previous 28-day window can require `endOffset: 31` when the current one ends three days ago:
+Call `export_performance` twice with equal-length, weekday-aligned finalized ranges and identical scope, dimensions, filters, and search type. Use `startDate` and `endDate` for both windows; even the previous 28-day window can require `endOffset: 31` when the current one ends three days ago:
 
 ```json
 {"property":"sc-domain:example.com","startDate":"2026-11-02","endDate":"2026-11-15","dimensions":["page"],"searchType":"web","aggregationType":"byPage","name":"pages-before"}

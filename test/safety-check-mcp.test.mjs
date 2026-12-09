@@ -307,16 +307,16 @@ test("reporting dates at midnight follow Pacific DST for fresh data while course
       assert.equal(pacificDay(instant), expected);
       assert.deepEqual(computeRange(1, 0, instant), { startDate: expected, endDate: expected });
       for (const dataState of ["all", "hourly_all"]) {
-        const req = analyticsRequest({ days: 1, endOffset: 0, dataState }, 28, instant);
+        const { req } = analyticsRequest({ days: 1, endOffset: 0, dataState }, 28, instant);
         assert.deepEqual([req.startDate, req.endDate], [expected, expected]);
         const yesterday = new Date(Date.parse(expected) - 86_400_000).toISOString().slice(0, 10);
-        assert.equal(analyticsRequest({ days: 2, endOffset: 1, dataState }, 28, instant).endDate, yesterday);
+        assert.equal(analyticsRequest({ days: 2, endOffset: 1, dataState }, 28, instant).req.endDate, yesterday);
       }
     }
     for (const days of [28, 90]) {
       assert.deepEqual(analyticsRequest({}, days, new Date(before)), analyticsRequest({}, days, new Date(after)));
       const expected = new Date(Date.parse(today) - 3 * 86_400_000).toISOString().slice(0, 10);
-      assert.equal(analyticsRequest({}, days, new Date(before)).endDate, expected);
+      assert.equal(analyticsRequest({}, days, new Date(before)).req.endDate, expected);
     }
   }
 });
@@ -454,6 +454,89 @@ async function analyticsClient(handler, env = {}, now) {
   const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file, ...env }, cwd, f, undefined, now);
   return { c, cwd, f };
 }
+
+test("MCP: AI scope rejects incompatible slices locally", async () => {
+  const { c, f } = await analyticsClient(() => assert.fail("must not call Google"));
+  const queryFilter = { dimension: "query", expression: "red shoes" };
+  for (const [args, expected, names = ["query_performance", "export_performance"]] of [
+    [{ searchType: "image" }, /requires web, webMultimodal or discover/],
+    [{ dimensions: ["query"] }, /does not support grouping by query/],
+    [{ filters: [queryFilter] }, /does not support query filters/],
+    [{ dimensionFilterGroups: [{ filters: [queryFilter] }] }, /does not support query filters/],
+    [{ dimensions: ["searchAppearance"] }, /does not support grouping by searchAppearance/],
+    [{ filters: [{ dimension: "brandedClassification", expression: "BRANDED" }] }, /does not support brandedClassification filters/],
+    [{ searchType: "discover", dimensions: ["device"] }, /Discover does not support device grouping/],
+    [{ searchType: "discover", filters: [{ dimension: "device", expression: "MOBILE" }] }, /Discover does not support device filters/],
+    [{ searchType: "discover", dimensionFilterGroups: [{ filterLists: [{ dimension: "device", expressions: ["MOBILE"] }] }] }, /Discover does not support device filters/],
+    [{ orderBy: { metric: "position" } }, /has no position metric/, ["query_performance"]],
+    [range, /starts on 2026-05-18; choose a later date range/],
+  ]) {
+    for (const name of names) {
+      const r = await c.callTool({ name, arguments: { property, scope: "generativeAi", ...args } });
+      assert.equal(r.isError, true);
+      assert.match(textOf(r), expected);
+    }
+  }
+  assert.deepEqual(f.calls, []);
+});
+
+test("MCP: AI totals, dated slices, provenance and empty exports keep position unavailable", async () => {
+  const now = () => new Date("2026-12-09T18:00:00Z");
+  const { clicks, impressions, ctr } = metrics;
+  const { c, cwd, f } = await analyticsClient((call) => {
+    const b = JSON.parse(call.body);
+    if (b.type === "discover") return json({});
+    const row = b.scope === "generativeAi" ? { clicks, impressions, ctr } : metrics;
+    return json({ rows: [b.dimensions ? { keys: [b.startDate], ...row } : row] });
+  }, {}, now);
+  const call = async (name, args) => {
+    const r = await c.callTool({ name, arguments: args });
+    assert.equal(r.isError, undefined, textOf(r));
+    return r.structuredContent;
+  };
+  const same = { property, startDate: "2026-05-01", endDate: "2026-05-20" };
+  const ai = { ...same, scope: "generativeAi", searchType: "webMultimodal" };
+  const totals = await call("query_performance", ai);
+  assert.deepEqual(totals.dimensions, []);
+  assert.deepEqual(totals.rows, [[clicks, impressions, ctr, ""]]);
+  assert.deepEqual(totals.totals, { clicks, impressions, ctr, position: null });
+  assert.match(totals.warning, /startDate 2026-05-01 was moved to 2026-05-18/);
+  assert.ok(queryBodies(f).every((b) => b.scope === "generativeAi" && b.type === "webMultimodal" && b.startDate === "2026-05-18"));
+
+  const ranked = await call("query_performance", { ...ai, dimensions: ["date"], orderBy: { metric: "impressions" } });
+  assert.deepEqual(ranked.rows, [["2026-05-18", clicks, impressions, ctr, ""]]);
+  const discover = { ...ai, searchType: "discover", dimensions: ["date"] };
+  const empty = await call("query_performance", discover);
+  assert.deepEqual(empty.rows, []);
+  assert.deepEqual(empty.totals, { clicks: 0, impressions: 0, ctr: 0, position: null });
+  assert.match(empty.notes.join(" "), /No generative AI impressions/);
+
+  const sample = await call("export_performance", { ...ai, dimensions: ["date"], name: "ai" });
+  const none = await call("export_performance", { ...discover, name: "empty" });
+  const header = "date,clicks,impressions,ctr,position\n";
+  assert.equal(readFileSync(path.join(cwd, "data/ai.csv"), "utf8"), `${header}2026-05-18,${clicks},${impressions},${ctr},\n`);
+  assert.equal(readFileSync(path.join(cwd, "data/empty.csv"), "utf8"), header);
+  assert.equal(readMeta(path.join(cwd, sample.meta_path)).scope, "generativeAi");
+  assert.equal(readMeta(path.join(cwd, none.meta_path)).totals.position, null);
+  assert.match(sample.warning, /moved to 2026-05-18/);
+  for (const [file, count] of [["ai", clicks], ["empty", 0]]) {
+    const a = await call("analyze_export", { file: `data/${file}.csv`, aggregates: [
+      { as: "clicks", op: "sum", column: "clicks" }, { as: "position", op: "weightedPosition" }, { as: "sum_pos", op: "sum", column: "position" },
+    ] });
+    assert.equal(a.current.scope, "generativeAi");
+    assert.deepEqual(a.rows, [[count, null, null]]);
+  }
+
+  const earlier = { property, searchType: "webMultimodal", dimensions: ["date"], startDate: "2026-05-01", endDate: "2026-05-14" };
+  const overall = await call("export_performance", { ...earlier, scope: "overall", name: "overall" });
+  assert.equal(readMeta(path.join(cwd, overall.meta_path)).scope, "overall");
+  assert.equal(overall.totals.position, metrics.position);
+  const mismatch = await c.callTool({ name: "analyze_export", arguments: { file: "data/ai.csv", compareTo: "data/overall.csv" } });
+  assert.equal(mismatch.isError, true);
+  assert.match(textOf(mismatch), /matching.*scope/);
+  const implicit = await call("export_performance", { ...earlier, name: "implicit" });
+  assert.equal(Object.hasOwn(readMeta(path.join(cwd, implicit.meta_path)), "scope"), false);
+});
 
 test("MCP: legacy inputs still return the same structured page without repeating the rows in text", async () => {
   const { c } = await analyticsClient((call) => {
@@ -598,13 +681,16 @@ test("MCP: capped pages count UTF-8 bytes and resume at the same offset across P
   assert.equal(late.endDate, "2026-12-06", "preserve the course's UTC date anchor and default offset");
 });
 
-test("MCP: the truncated-page suggested export can be called verbatim and locks the resolved slice", async () => {
-  const rows = Array.from({ length: 70 }, (_, i) => ({ keys: [`a-${i}`, `/shop/${"ż".repeat(55)}-${i}`], ...metrics }));
+test("MCP: the truncated-page suggested export can be called verbatim and locks the resolved AI slice", async () => {
+  const { clicks, impressions, ctr } = metrics;
+  const totals = { clicks, impressions, ctr };
+  const dates = { startDate: "2026-11-08", endDate: "2026-12-06" };
+  const rows = Array.from({ length: 70 }, (_, i) => ({ keys: [`a-${i}`, `/shop/${"ż".repeat(55)}-${i}`], ...totals }));
   const { c, f } = await analyticsClient(({ body }) => {
     const { dimensions, startRow, rowLimit } = JSON.parse(body);
-    return json({ rows: dimensions ? rows.slice(startRow, (startRow ?? 0) + rowLimit) : [metrics] });
+    return json({ rows: dimensions ? rows.slice(startRow, (startRow ?? 0) + rowLimit) : [totals] });
   }, { SENSAI_GSC_MAX_RESPONSE_BYTES: "5000" });
-  const args = { property, ...range, dimensions: ["query", "page"], searchType: "image", aggregationType: "byPage", dataState: "all",
+  const args = { property, ...dates, dimensions: ["country", "page"], searchType: "web", scope: "generativeAi", aggregationType: "byPage", dataState: "all",
     filters: [{ dimension: "page", operator: "contains", expression: "/shop/" }], orderBy: { metric: "impressions" }, startRow: 2, rowLimit: 60 };
   const r = await c.callTool({ name: "query_performance", arguments: args });
   const s = r.structuredContent;
@@ -618,7 +704,8 @@ test("MCP: the truncated-page suggested export can be called verbatim and locks 
   const written = await c.callTool(s.suggested_export);
   assert.equal(written.isError, undefined, textOf(written));
   const last = queryBodies(f).at(-1);
-  for (const [key, val] of Object.entries(range)) assert.equal(last[key], val);
+  for (const [key, val] of Object.entries(dates)) assert.equal(last[key], val);
+  assert.equal(last.scope, args.scope);
   assert.deepEqual(last.dimensions, args.dimensions);
   assert.deepEqual(last.dimensionFilterGroups, s.dimensionFilterGroups);
   assert.equal(last.type, args.searchType);
@@ -875,6 +962,42 @@ test("MCP: configured property defaults are local, explicit property wins and no
   }
   assert.equal(readFileSync(remember, "utf8"), saved);
   assert.deepEqual(readdirSync(dir), ["gsc-default-property.json"]);
+});
+
+test("MCP: platform metadata is displayed and exact platform IDs work as remembered defaults", async () => {
+  const profile = { siteUrl: "sc-creator-profile:tiktok.com/user/example", permissionLevel: "siteRestrictedUser",
+    platformProperty: { platform: "tiktok", handle: "example" } };
+  const noHandle = { siteUrl: "sc-creator-profile:youtube.com/channel/UCExample", permissionLevel: "siteFullUser",
+    platformProperty: { platform: "youtube" } };
+  const pathFor = `/sites/${encodeURIComponent(profile.siteUrl)}`;
+  const f = mockFetch((call) => {
+    if (call.url.endsWith("/token")) return json({ access_token: "AT", expires_in: 3600 });
+    if (call.url.endsWith("/sites")) return json({ siteEntry: [profile, noHandle, { siteUrl: property, permissionLevel: "siteOwner" }] });
+    if (call.url.endsWith(pathFor)) return json(profile);
+    if (call.url.endsWith(`${pathFor}/searchAnalytics/query`)) return json({ rows: [metrics] });
+    assert.fail(`unexpected URL ${call.url}`);
+  });
+  const config = tmp(), cwd = tmp(), { file } = writeServiceAccountKey(tmp());
+  writeFileSync(path.join(config, "gsc-default-property.json"), JSON.stringify({ property: profile.siteUrl }));
+  const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file, SENSAI_GSC_CONFIG_DIR: config }, cwd, f);
+  const call = (name, args = {}) => c.callTool({ name, arguments: args });
+  const listed = await call("list_properties");
+  assert.deepEqual(listed.structuredContent.properties.slice(0, 2), [profile, noHandle]);
+  assert.match(textOf(listed), /platform \| handle.*\n[\s\S]*tiktok \| example/);
+  assert.match(textOf(listed), /youtube \| +\|/);
+  const got = await call("get_property");
+  assert.deepEqual(got.structuredContent.property, profile);
+  assert.match(textOf(got), /\(tiktok example\)/);
+  assert.deepEqual((await call("auth_status")).structuredContent.defaultProperty, { property: profile.siteUrl, source: "remembered" });
+  assert.equal((await call("query_performance", { ...range, dimensions: [] })).structuredContent.property, profile.siteUrl);
+  const inspected = await call("inspect_url", { inspectionUrl: "https://tiktok.com/@example" });
+  assert.equal(inspected.isError, true);
+  assert.match(textOf(inspected), /URL Inspection is not applicable to platform properties/);
+  const missing = await call("export_performance", { property: "sc-creator-profile:tiktok.com/user/missing", name: "missing" });
+  assert.equal(missing.isError, true);
+  assert.match(textOf(missing), /Use list_properties/);
+  assert.doesNotMatch(textOf(missing), /Did you mean sc-domain:/);
+  assert.ok(!f.calls.some(({ url }) => url.endsWith("/index:inspect")));
 });
 
 test("MCP: auth_status can discover the sole readable property without calling list_properties", async () => {

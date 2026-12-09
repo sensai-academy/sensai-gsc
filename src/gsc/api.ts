@@ -19,6 +19,7 @@ const MAX_EXPORT_ROWS = 250_000;
 export interface Site {
   siteUrl: string;
   permissionLevel: string;
+  platformProperty?: { platform: "youtube" | "instagram" | "tiktok" | "x"; handle?: string };
 }
 
 export interface Row {
@@ -46,6 +47,7 @@ export interface AnalyticsRequest {
   endDate: string;
   dimensions?: string[];
   type?: string;
+  scope?: "overall" | "generativeAi";
   aggregationType?: "auto" | "byProperty" | "byPage" | "byNewsShowcasePanel";
   dataState?: "final" | "all" | "hourly_all";
   dimensionFilterGroups?: FilterGroup[];
@@ -103,7 +105,7 @@ function apiError(status: number, message: string): UserError {
       "Check that this account is added in Search Console (Settings -> Users and permissions)."
     );
   }
-  if (status === 404) return new UserError(`not found (${message})`, "check the property name (e.g. sc-domain:example.com or https://example.com/)");
+  if (status === 404) return new UserError(`not found (${message})`, "use the exact property ID from `list_properties` (MCP) or `sensai-gsc properties` (CLI)");
   return new SearchConsoleApiError(status, message);
 }
 
