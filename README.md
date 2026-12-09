@@ -12,7 +12,7 @@
 
 `sensai-gsc` lets you list Search Console properties, query and export performance data, check submitted sitemaps, and inspect Google's indexed version of a URL. Use it as a CLI or connect its local MCP server to Claude Code, Codex, or another MCP client. Keep the metadata JSON alongside an export to verify its property, dates, filters, and totals. Report on [AI feature traffic](#ai-performance) or use exact IDs for [social platform properties](#list_properties).
 
-[One-command install](#install-and-quick-start) · [Set up MCP](#connect-an-mcp-client) · [Agent Skills](#agent-skills) · [MCP tool reference](#mcp-tools-reference) · [CLI reference](#cli-reference) · [Output files](#output-files-and-metadata) · [Agent recipes](docs/agents.md) · [Troubleshooting](#troubleshooting)
+[One-command install](#install-and-quick-start) · [Set up MCP](#connect-an-mcp-client) · [Agent Skills](#agent-skills) · [Updating](#updating) · [MCP tool reference](#mcp-tools-reference) · [CLI reference](#cli-reference) · [Output files](#output-files-and-metadata) · [Agent recipes](docs/agents.md) · [Troubleshooting](#troubleshooting)
 
 ## Why read-only
 
@@ -148,6 +148,31 @@ npx @sensaiio/gsc skills install
 ```
 
 This copies the skills to `~/.claude/skills` and `~/.agents/skills` (`%USERPROFILE%` on Windows). Use `--agent claude|codex`, `--project` or `--dir <folder>` to choose where. In Claude Code you can instead run `/plugin marketplace add sensai-academy/sensai-gsc` and then `/plugin install sensai-gsc@sensai-gsc`. See [Install the Agent Skills](docs/skills.md) for each agent and OS. Connect the MCP server first; the skills use it.
+
+## Updating
+
+`install` and the setup commands in this README register the server as `npx -y @sensaiio/gsc` (native Windows: `cmd /c npx -y @sensaiio/gsc`), with no version pin. Each time your agent starts the server, npx checks npm for the latest version. To update:
+
+1. Fully quit and reopen the agent (or reload its MCP servers). A running server keeps its version until it restarts.
+2. There's nothing to reinstall and no need to sign in again. The saved Google login lives outside the package and is kept, and so are your client configs.
+
+To see which version you have:
+
+- **CLI:** `npx -y @sensaiio/gsc --version` prints the version npx resolves now, and `npm view @sensaiio/gsc version` shows the latest one on npm.
+- **MCP:** the server reports its version as `serverInfo.version` when the client connects. Some clients show it in their MCP server list. The tools don't return it.
+
+If the agent still runs an older version after a restart:
+
+| Cause | Fix |
+|---|---|
+| A global install (`npm i -g @sensaiio/gsc`). npx runs a globally installed copy instead of downloading the latest. | `npm i -g @sensaiio/gsc@latest`, or `npm uninstall -g @sensaiio/gsc` to let npx fetch it. Check with `npm ls -g @sensaiio/gsc`. |
+| A project dependency. When the server starts in a folder whose project has `@sensaiio/gsc` in `node_modules`, npx runs that copy. | `npm i @sensaiio/gsc@latest` in that project, or remove the dependency. |
+| A version pinned in the MCP config, such as `@sensaiio/gsc@0.6.0` in `args`. | Change it to `@sensaiio/gsc`, or to a newer version you choose. |
+| The npx cache serves an older copy. With npm 11.6 online, npx rechecked npm and replaced a stale cached copy; offline, or with other npm versions, it may not. | Run `npx -y @sensaiio/gsc@latest --version` to fetch and show the latest version, then restart the agent. If the agent still runs the old one, clear the npx cache (below) and restart. |
+
+To clear the npx cache, quit the agent first. On npm 11 (tested with 11.6), `npm cache npx ls` lists the cached packages with their keys, and `npm cache npx rm <key>` removes the `@sensaiio/gsc` entries. With any npm version you can instead delete the `_npx` folder inside the npm cache folder (`npm config get cache` prints its location): `~/.npm/_npx` on macOS and Linux, `%LocalAppData%\npm-cache\_npx` on Windows. npx downloads what it needs again on the next run. `npm cache clean --force` doesn't clear the `_npx` folder on npm 11. None of this touches your Google login.
+
+If you installed the [Agent Skills](#agent-skills), run `npx -y @sensaiio/gsc@latest skills install` after an update to refresh them; it replaces the bundled `gsc-*` skill folders. See the [changelog](CHANGELOG.md) for what changed.
 
 ## MCP tools reference
 
@@ -458,6 +483,7 @@ For unattended jobs, create a service account in a Google Cloud project with the
 | Symptom | What to do |
 |---|---|
 | Search Console API is not enabled | In the Google Cloud project for your service account or custom OAuth client, enable **Google Search Console API** under **APIs & Services → Library**. Wait a couple of minutes and retry. If you see this with the bundled client, report an issue without including credentials. |
+| Agent still runs an old version | Fully restart the agent. Then check for a global install, a project dependency or a pinned version in the MCP config; see [Updating](#updating). |
 | MCP tools missing or not signed in | Verify the client can run Node 18+ and `npx`, reload its MCP config, and run `auth status` on the same machine and account. Log in again for expired/rejected OAuth credentials. A configured `GOOGLE_APPLICATION_CREDENTIALS` overrides saved OAuth. |
 | MCP export requires approval | A headless client's no-prompt policy can block local writes. See [headless export approvals](#approve-exports-in-headless-mcp-clients) and enable only the permission your job needs. |
 | Several properties, or property not found | Run `check` or `list_properties`. Pass the exact value with `--property` or MCP `property`, or set `GSC_PROPERTY`. For URL-prefix properties include the scheme and trailing slash if listed. Verify the account was granted access in Search Console. |

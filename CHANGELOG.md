@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Docs: added an Updating section to the README, the OS guides, the agent guide and the `gsc-setup` skill. The `gsc` entry has no version pin, so a full client restart loads the latest release and keeps the login. Covers checking the running version, global installs, project dependencies, pinned configs and clearing the npx cache on macOS, Windows and Linux. No code changes.
+
 ## 0.7.0 - 2026-12-09
 
 - Query or export Google's generative AI traffic with `scope: "generativeAi"` in MCP and `--scope generativeAi` in the CLI. Analyze named AI exports without a position metric; the original course export is unchanged.
