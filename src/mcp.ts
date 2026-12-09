@@ -13,7 +13,7 @@ import { configuredDefault } from "./default-property.js";
 import { describeError, UserError } from "./errors.js";
 import { customExportFields, hasCustomExport, runCustomExport, runExport } from "./export.js";
 import { GscClient } from "./gsc/api.js";
-import { analyticsRequest, finalDataWarning, metricColumns, pacificDay, pageFields, performancePage, queryTotals, relativeRange, rowCells, sliceFields, validateSlice } from "./gsc/analytics.js";
+import { analyticsRequest, finalDataNotice, finalDataWarning, metricColumns, pacificDay, pageFields, performancePage, queryTotals, relativeRange, rowCells, sliceFields, validateSlice } from "./gsc/analytics.js";
 import { resolveOutDir } from "./paths.js";
 import { httpUrl, inspectPropertyUrl, languageCodeField, PropertyError, selectProperty, usableSites } from "./property.js";
 import { VERSION } from "./version.js";
@@ -25,6 +25,7 @@ export interface McpDeps {
   cwd: string;
   fetchFn?: FetchFn;
   tokenPath?: string;
+  now?: () => Date;
 }
 
 const DATA_NOTE =
@@ -98,12 +99,12 @@ function noTrafficNote(type: string, totals: { clicks: number | null; impression
   return undefined;
 }
 
-function fitRows(make: (count: number) => ReturnType<typeof text>, count: number, budget: number, min = 0) {
-  let lo = min, hi = count, best: ReturnType<typeof text> | undefined;
+const responseBytes = (result: ReturnType<typeof text>) => Buffer.byteLength(JSON.stringify(result));
+function fittingRowCount(make: (count: number) => ReturnType<typeof text>, count: number, budget: number) {
+  let lo = 1, hi = count, best = 0;
   while (lo <= hi) {
     const n = Math.floor((lo + hi) / 2);
-    const candidate = make(n);
-    if (Buffer.byteLength(JSON.stringify(candidate)) <= budget) { best = candidate; lo = n + 1; }
+    if (responseBytes(make(n)) <= budget) { best = n; lo = n + 1; }
     else hi = n - 1;
   }
   return best;
@@ -221,7 +222,8 @@ export function createServer(deps: McpDeps): McpServer {
     },
     async (a) => {
       try {
-        const req = analyticsRequest(a, 28);
+        const now = deps.now?.() ?? new Date();
+        const req = analyticsRequest(a, 28, now);
         const { gsc: g } = client();
         const property = await pickProperty(g, a.property);
         const totals = await queryTotals(g, property, req);
@@ -233,7 +235,7 @@ export function createServer(deps: McpDeps): McpServer {
           ...(group.filters ?? []).map((f) => `${f.dimension} ${f.operator} ${f.expression}`),
           ...(group.filterLists ?? []).map((f) => `${f.dimension} in (${f.expressions.join(", ")})`),
         ]) ?? [];
-        const warning = finalDataWarning(req.endDate, req.dataState);
+        const { warning, caution } = finalDataNotice(req.endDate, req.dataState, now);
         const empty = startRow ? "No rows at this offset." : "No rows for this period and filters.";
         const noTraffic = noTrafficNote(req.type, totals);
         const nextStep = "Use export_performance with the same property, dates, dimensions, searchType, dataState, aggregationType and filters (omit pagination/orderBy); then use analyze_export on that CSV.";
@@ -244,12 +246,13 @@ export function createServer(deps: McpDeps): McpServer {
         const suggestedExport = { name, ...exportArgs };
         const truncation = (count: number, suggest: boolean) => ({ truncated: true, rows_omitted: rows.length - count, next_step: nextStep,
           ...(suggest ? { suggested_export: { name: "export_performance", arguments: suggestedExport } } : {}) });
-        const make = (count: number, suggest = true) => {
+        const make = (count: number, suggest: boolean, shownWarning: string | undefined) => {
           const offset = startRow + count;
           const truncated = count < rows.length;
           const hasMore = (page.hasMore || truncated) && offset <= MAX_START_ROW;
           const nextStartRow = hasMore ? offset : null;
-          const capped = `TRUNCATED PREVIEW: ${rows.length - count} row(s) omitted from this page by the MCP byte limit. Do not treat this as the full dataset. ${suggest ? "Use export_performance with structuredContent.suggested_export, then analyze_export." : nextStep}`;
+          const capped = `TRUNCATED PREVIEW: ${rows.length - count} row(s) omitted by the MCP byte limit.`;
+          const followUp = suggest ? "Use export_performance with structuredContent.suggested_export, then analyze_export." : nextStep;
           const notes = [
             truncated ? capped : undefined,
             hasMore ? `More rows available: startRow ${nextStartRow}. For all rows use export_performance.` : undefined,
@@ -257,7 +260,7 @@ export function createServer(deps: McpDeps): McpServer {
             rows.length ? undefined : empty,
           ].filter((note) => note !== undefined);
           return text([
-            ...(truncated ? [capped] : []),
+            ...(truncated ? [`${capped} ${followUp}`] : []),
             `property: ${property}`,
             `period: ${req.startDate} to ${req.endDate} (inclusive, Pacific Time dates)`,
             `search_type: ${req.type}  data_state: ${req.dataState}`,
@@ -265,25 +268,29 @@ export function createServer(deps: McpDeps): McpServer {
             `whole-period totals for these filters: clicks ${totals.clicks}, impressions ${totals.impressions}`,
             `rows_returned: ${count}${count ? " (see structuredContent)" : ""}`,
             ...notes.slice(truncated ? 1 : 0),
-            ...(warning ? [`WARNING: ${warning}`] : []),
+            ...(shownWarning ? [`WARNING: ${shownWarning}`] : []),
             `NOTE: ${DATA_NOTE}`,
           ].join("\n"), {
             property, ...req, responseAggregationType: page.responseAggregationType, metadata: page.metadata,
             totals, columns, rows: rows.slice(0, count), rowLimit: a.rowLimit, startRow, hasMore, nextStartRow,
             ...(a.orderBy ? { orderBy: a.orderBy } : {}), ...(truncated ? truncation(count, suggest) : {}),
-            ...(notes.length ? { notes } : {}), ...(warning ? { warning } : {}),
+            ...(notes.length ? { notes } : {}), ...(shownWarning ? { warning: shownWarning } : {}),
           });
         };
         const budget = responseBudget(deps.env);
-        const fits = (value: ReturnType<typeof make>) => Buffer.byteLength(JSON.stringify(value)) <= budget;
-        const full = make(rows.length);
-        if (fits(full)) return full;
-        const best = fitRows(make, rows.length - 1, budget, 1) ?? fitRows((n) => make(n, false), rows.length - 1, budget, 1);
-        if (best) return best;
+        const fits = (value: ReturnType<typeof make>) => responseBytes(value) <= budget;
+        // Reserve warning space for finalized pages even when the warning is not shown.
+        // The same slice should not lose rows merely because the Pacific cutoff changed.
+        const full = make(rows.length, true, warning);
+        if (fits(rows.length && caution !== warning ? make(rows.length, true, caution) : full)) return full;
+        const suggestedCount = fittingRowCount((n) => make(n, true, caution), rows.length - 1, budget);
+        if (suggestedCount) return make(suggestedCount, true, warning);
+        const plainCount = fittingRowCount((n) => make(n, false, caution), rows.length - 1, budget);
+        if (plainCount) return make(plainCount, false, warning);
         // If even one row cannot fit, report the truncation instead of returning an ambiguous error or empty page.
         if (rows.length) {
           const summary = `TRUNCATED PREVIEW: all ${rows.length} row(s) from this page omitted. ${nextStep}`;
-          const suggested = text(`TRUNCATED PREVIEW: all ${rows.length} row(s) from this page omitted. Use structuredContent.suggested_export, then analyze_export.`,
+          const suggested = text(`TRUNCATED PREVIEW: all ${rows.length} row(s) from this page omitted. Use export_performance with structuredContent.suggested_export, then analyze_export.`,
             { ...truncation(0, true), rows: [], hasMore: true, nextStartRow: null });
           if (fits(suggested)) return suggested;
           const capped = { ...truncation(0, false), rows: [], hasMore: true, nextStartRow: null };
@@ -368,10 +375,10 @@ export function createServer(deps: McpDeps): McpServer {
       };
       const full = make(rows.length);
       const budget = responseBudget(deps.env);
-      if (Buffer.byteLength(JSON.stringify(full)) <= budget) return full;
-      const result = fitRows(make, rows.length - 1, budget, 1);
-      if (!result) throw new UserError("Analysis table cannot fit the MCP byte limit", "Use fewer grouping columns or aggregates, narrow the filters, or ask the operator to raise the MCP response cap.");
-      return result;
+      if (responseBytes(full) <= budget) return full;
+      const count = fittingRowCount(make, rows.length - 1, budget);
+      if (!count) throw new UserError("Analysis table cannot fit the MCP byte limit", "Use fewer grouping columns or aggregates, narrow the filters, or ask the operator to raise the MCP response cap.");
+      return make(count);
     } catch (e) {
       return errorResult(e);
     }

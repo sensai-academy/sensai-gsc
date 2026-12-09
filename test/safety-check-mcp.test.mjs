@@ -196,8 +196,8 @@ test("check: not signed in is a FAIL that says how to log in; --demo skips every
   assert.equal(meta.status, "skipped (mode=demo)");
 });
 
-async function connect(env, cwd, fetchFn, tokenPath) {
-  const server = createServer({ env, cwd, fetchFn, tokenPath });
+async function connect(env, cwd, fetchFn, tokenPath, now) {
+  const server = createServer({ env, cwd, fetchFn, tokenPath, now });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -430,7 +430,7 @@ const metrics = { clicks: 4, impressions: 12, ctr: 1 / 3, position: 2.45 };
 const property = "sc-domain:a.com";
 const range = { startDate: "2024-12-01", endDate: "2024-12-02" };
 const queryBodies = (f) => f.calls.filter((c) => c.url.endsWith("/query")).map((c) => JSON.parse(c.body));
-async function analyticsClient(handler, env = {}) {
+async function analyticsClient(handler, env = {}, now) {
   const { file } = writeServiceAccountKey(tmp("gsc-key-"));
   const cwd = tmp();
   const f = mockFetch((call) => {
@@ -438,7 +438,7 @@ async function analyticsClient(handler, env = {}) {
     if (call.url.endsWith("/sites")) return json({ siteEntry: [{ siteUrl: property, permissionLevel: "siteFullUser" }] });
     return handler(call);
   });
-  const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file, ...env }, cwd, f);
+  const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file, ...env }, cwd, f, undefined, now);
   return { c, cwd, f };
 }
 
@@ -548,26 +548,38 @@ test("MCP: a zero-impression Discover date slice explains all-zero rows", async 
   assert.ok(textOf(r).includes(r.structuredContent.notes[0]));
 });
 
-test("MCP: capped pages count UTF-8 bytes and resume at the first unsent row", async () => {
+test("MCP: capped pages count UTF-8 bytes and resume at the same offset across Pacific midnight", async () => {
   const rows = Array.from({ length: 101 }, (_, i) => ({ keys: [`q-${i}-${"ż".repeat(45)}`], ...metrics }));
+  let now = new Date("2026-12-09T00:02:00Z");
   const { c } = await analyticsClient((call) => {
     const { dimensions, startRow, rowLimit } = JSON.parse(call.body);
     return json({ rows: dimensions ? rows.slice(startRow, startRow + rowLimit) : [metrics] });
-  }, { SENSAI_GSC_MAX_RESPONSE_BYTES: "2400" });
+  }, { SENSAI_GSC_MAX_RESPONSE_BYTES: "2400" }, () => now);
   const run = (startRow) => c.callTool({ name: "query_performance", arguments: { property, rowLimit: 25000, startRow } });
-  const r = await run(0);
-  assert.notEqual(r.isError, true, textOf(r));
-  assert.ok(Buffer.byteLength(JSON.stringify(r)) <= 2400);
-  assert.match(textOf(r), /Use export_performance/);
-  assert.doesNotMatch(textOf(r), /q-0/);
-  const sent = r.structuredContent.rows.length;
-  assert.ok(sent > 0 && sent < rows.length);
-  assert.equal(r.structuredContent.truncated, true);
-  assert.equal(r.structuredContent.nextStartRow, sent);
-  assert.equal(r.structuredContent.rows_omitted, rows.length - sent);
-  assert.match(r.structuredContent.next_step, /same property, dates, dimensions.*analyze_export/);
-  assert.match(textOf(r), /^TRUNCATED PREVIEW: \d+ row\(s\) omitted/);
-  assert.equal((await run(sent)).structuredContent.rows[0][0], rows[sent].keys[0]);
+  const preview = async () => {
+    const r = await run(0);
+    assert.notEqual(r.isError, true, textOf(r));
+    assert.ok(Buffer.byteLength(JSON.stringify(r)) <= 2400);
+    assert.match(textOf(r), /Use export_performance/);
+    assert.doesNotMatch(textOf(r), /q-0/);
+    const sent = r.structuredContent.rows.length;
+    assert.ok(sent > 0 && sent < rows.length);
+    assert.equal(r.structuredContent.truncated, true);
+    assert.equal(r.structuredContent.nextStartRow, sent);
+    assert.equal(r.structuredContent.rows_omitted, rows.length - sent);
+    assert.match(r.structuredContent.next_step, /same property, dates, dimensions.*analyze_export/);
+    assert.match(textOf(r), /^TRUNCATED PREVIEW: \d+ row\(s\) omitted/);
+    assert.equal((await run(sent)).structuredContent.rows[0][0], rows[sent].keys[0]);
+    return r.structuredContent;
+  };
+  const early = await preview();
+  assert.match(early.warning, /dataState final.*incomplete/);
+  now = new Date("2026-12-09T08:01:00Z");
+  const late = await preview();
+  assert.equal(late.warning, undefined);
+  const { warning, ...earlyWithoutWarning } = early;
+  assert.deepEqual(earlyWithoutWarning, late);
+  assert.equal(late.endDate, "2026-12-06", "preserve the course's UTC date anchor and default offset");
 });
 
 test("MCP: the truncated-page suggested export can be called verbatim and locks the resolved slice", async () => {
