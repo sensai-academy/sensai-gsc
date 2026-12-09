@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -84,6 +84,14 @@ try {
     } finally {
       await client.close();
     }
+    // Client config locations point into the fake profile, so the dry run never reads real client configs.
+    const clientEnv = { ...env, CODEX_HOME: "", APPDATA: path.join(home, "AppData", "Roaming"), XDG_CONFIG_HOME: path.join(home, ".config") };
+    const dry = execFileSync(shell, args(["install", "--dry-run", "--client", "cursor"]), { ...opts, env: clientEnv });
+    assert.match(dry, /already signed in\. Skipping login/);
+    assert.match(dry, /would add\s+Cursor/);
+    assert.match(dry, /Run again without --dry-run/);
+    assert.doesNotMatch(dry, /smoke-fake/);
+    assert.ok(!existsSync(path.join(home, ".cursor")), "dry run writes nothing");
     const skillsHome = path.join(root, `skills-${launchers.findIndex((l) => l.shell === shell)}`);
     assert.match(run("skills", "list"), /gsc-traffic-check/);
     assert.match(run("skills", "install", "--dir", skillsHome), /installed gsc-setup/);

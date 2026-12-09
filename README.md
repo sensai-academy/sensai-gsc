@@ -12,7 +12,7 @@
 
 `sensai-gsc` lets you list Search Console properties, query and export performance data, check submitted sitemaps, and inspect Google's indexed version of a URL. Use it as a CLI or connect its local MCP server to Claude Code, Codex, or another MCP client. Keep the metadata JSON alongside an export to verify its property, dates, filters, and totals.
 
-[Set up MCP](#connect-an-mcp-client) · [Agent Skills](#agent-skills) · [MCP tool reference](#mcp-tools-reference) · [CLI reference](#cli-reference) · [Output files](#output-files-and-metadata) · [Agent recipes](docs/agents.md) · [Troubleshooting](#troubleshooting)
+[One-command install](#install-and-quick-start) · [Set up MCP](#connect-an-mcp-client) · [Agent Skills](#agent-skills) · [MCP tool reference](#mcp-tools-reference) · [CLI reference](#cli-reference) · [Output files](#output-files-and-metadata) · [Agent recipes](docs/agents.md) · [Troubleshooting](#troubleshooting)
 
 ## Why read-only
 
@@ -32,6 +32,16 @@ The only OAuth scope is `https://www.googleapis.com/auth/webmasters.readonly`. T
 These guides cover Node setup, the browser and headless login flows, token and export locations, and MCP configuration for Claude Code, Codex, Claude Desktop, Cursor, and VS Code. CI smoke-tests the installed npm tarball on Ubuntu, Windows (cmd and PowerShell), and macOS.
 
 ## Install and quick start
+
+One command signs you in and connects your AI agent. It works the same in any terminal on macOS, Windows and Linux:
+
+```bash
+npx -y @sensaiio/gsc install
+```
+
+It signs you in with Google if you aren't signed in yet (the same read-only flow as `auth login`; no data is fetched). Then it finds the MCP clients on this computer (Claude Code, Codex, Claude Desktop, Cursor, VS Code and Windsurf) and asks which ones should get the `gsc` server. All of them are selected by default. At the end it tells you how to restart or check each client and gives you a few first prompts to try. See [one-command install](#one-command-install) for flags, backups and `uninstall`.
+
+To do it step by step instead:
 
 1. **Sign in.** Run `npx @sensaiio/gsc auth login`. This saves your read-only login and prints optional next steps. It does not check properties or fetch or write Search Console data.
 2. **Check access (optional).** Run `npx @sensaiio/gsc check` to find or confirm a readable property.
@@ -53,6 +63,32 @@ npx @sensaiio/gsc export --demo
 `check --demo` records that the access check was skipped. `export --demo` generates clearly labeled synthetic data for a fictional `.example` property.
 
 ## Connect an MCP client
+
+### One-command install
+
+```bash
+npx -y @sensaiio/gsc install
+```
+
+| Flag | Effect |
+|---|---|
+| `--yes`, `-y` | Add `gsc` to every detected client without asking. |
+| `--client NAME` | Only this client; repeat for more. Names: `claude-code`, `codex`, `claude-desktop`, `cursor`, `vscode`, `windsurf`. A config-file client is set up even if it was not detected; Claude Code needs the `claude` CLI. |
+| `--dry-run` | Print what would change. It doesn't sign in, run any client CLI or write files. |
+| `--no-login` | Skip the sign-in step. |
+| `--no-browser`, `--client-secret <path>` | Passed to the sign-in step, as in `auth login`. |
+
+If there's no terminal to ask, pass `--yes`, `--client` or `--dry-run`. What `install` changes:
+
+- **Claude Code:** runs `claude mcp add --scope user gsc -- npx -y @sensaiio/gsc`. On native Windows it runs `claude mcp add --transport stdio --scope user gsc -- cmd /c npx -y @sensaiio/gsc`.
+- **Codex:** runs `codex mcp add gsc -- npx -y @sensaiio/gsc` (Windows: `-- cmd /c npx -y @sensaiio/gsc`). Without the CLI, it adds `[mcp_servers.gsc]` to `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`).
+- **Claude Desktop, Cursor, VS Code and Windsurf:** it merges a `gsc` entry into the client's JSON config. The paths for each OS are in the [OS guides](#install-and-connect-on-your-os).
+
+Before changing an existing file, it saves a copy next to it named `<file>.sensai-gsc-backup-<time>`. It keeps every other server and setting. If a `gsc` entry already exists, it leaves it alone. Running `install` again changes nothing. It doesn't touch a file it can't parse, such as JSON with comments; add `gsc` to that file by hand. It never prints config contents or tokens, and it sends nothing over the network apart from the Google sign-in.
+
+`npx -y @sensaiio/gsc uninstall` (or `install --remove`) takes the same `--yes`, `--client` and `--dry-run` flags. It removes only the `gsc` entries, making backups first. Your Google login stays; use `auth logout` to remove it.
+
+### Manual setup
 
 Sign in once with `npx @sensaiio/gsc auth login` on the machine that runs the MCP server. The server reuses the saved login, or uses `GOOGLE_APPLICATION_CREDENTIALS` when configured. It uses stdio, not a hosted endpoint. Starting the server and calling `auth_status` with `{}` don't fetch Search Console data or create export files. Ask your agent to query or export when you need data.
 
@@ -281,6 +317,8 @@ Use `sensai-gsc` after a global install, or replace it with `npx @sensaiio/gsc`.
 
 | Command | Flags and behavior |
 |---|---|
+| `install` | Signs in if needed, then adds the `gsc` MCP server to the detected clients. `--yes`, `--client NAME` (repeatable), `--dry-run`, `--no-login`, `--no-browser`, `--client-secret <path>`, `--remove`. See [one-command install](#one-command-install). |
+| `uninstall` | Removes only the `gsc` entries from MCP clients, with backups. `--yes`, `--client NAME`, `--dry-run`. |
 | `auth login` | Saves the login token and prints next steps; no property check or export. `--no-browser` prints the authorization URL and prompts for the redirect URL; default opens the browser. `--client-secret <path>` accepts an absolute path to your Google Desktop client JSON; see [configuration](#configuration) for precedence. |
 | `auth status` | Shows the active credential mode and checks whether Google accepts the credentials. |
 | `auth logout` | Attempts to revoke the saved OAuth login, then deletes the local token. Does not manage service-account keys. |
