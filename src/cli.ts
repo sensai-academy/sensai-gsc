@@ -24,7 +24,7 @@ import path from "node:path";
 const HELP = `sensai-gsc ${VERSION} - read-only Google Search Console for AI agents (by SensAI Academy, https://sensai.io)
 
 Usage:
-  sensai-gsc auth login [--no-browser] [--client-secret <path>]   sign in with Google (read-only scope)
+  sensai-gsc auth login [--no-browser] [--client-secret <path>]   sign in only (no access check or export)
   sensai-gsc auth status                                           who is signed in, and how
   sensai-gsc auth logout                                           revoke the login and delete the saved token
   sensai-gsc check [--property P] [--out data] [--demo]            verify access, pick the property, write gsc-meta.json
@@ -33,6 +33,8 @@ Usage:
     Custom slice: [--name NAME] [--dimensions query,country] [--filter 'country equals pol' ...]
                   [--filter-list 'country pol,fra' ...] [--search-type TYPE] [--aggregation-type TYPE]
                   [--data-state STATE] [--start-date YYYY-MM-DD --end-date YYYY-MM-DD]
+                  [--dimension-filter-groups JSON]
+    CSV option:   [--no-csv-guard]
   sensai-gsc properties [--property P | --include-unverified]     list properties or get one, as JSON
   sensai-gsc query [--property P] [--row-limit N] [--start-row N] [--order-by METRIC[:asc|desc]]
                    [--dimension-filter-groups JSON] [analytics slice flags above]  performance JSON
@@ -207,8 +209,18 @@ async function authCommand(sub: string | undefined, rest: string[], env: Record<
       ? await loginHeadless({ client, readLine, log })
       : await loginWithBrowser({ client, openUrl, log });
     writeToken(file, result.token);
-    log(`\nSigned in. Read-only login saved to ${file}`);
-    log("Next: sensai-gsc check");
+    log(`\nSigned in with Google (read-only Search Console access).\nLogin saved to ${file}`);
+    log(`
+Next steps (optional):
+  npx @sensaiio/gsc check [--property P] [--out data] [--demo]
+    Verify property access; may write data/gsc-meta.json.
+  npx @sensaiio/gsc export [--property P] [--days 90] [--end-offset 3] [--out data] [--demo]
+    Defaults: 90 days ending 3 days ago (final); writes data/gsc-*.csv and data/gsc-meta.json.
+    See npx @sensaiio/gsc --help for more flags.
+
+For agents (MCP tools):
+  auth_status (local by default), list_properties, get_property, query_performance,
+  export_performance (writes files), inspect_url, list_sitemaps, get_sitemap, analyze_export.`);
     return 0;
   }
   if (sub === "status") {

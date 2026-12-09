@@ -822,9 +822,9 @@ test("MCP: auth_status reports local mode and scope without a Google call or sec
   const cwd = tmp(), dir = tmp();
   const file = path.join(dir, "gsc-token.json");
   const scope = "https://www.googleapis.com/auth/webmasters.readonly";
-  const f = mockFetch(() => assert.fail("auth_status must not call Google"));
+  const f = mockFetch(() => assert.fail("MCP startup and local auth_status must not call Google"));
   const get = async (env = {}) => {
-    const client = await connect(env, cwd, f, file);
+    const client = await connect({ SENSAI_GSC_CONFIG_DIR: dir, ...env }, cwd, f, file);
     const r = await client.callTool({ name: "auth_status", arguments: {} });
     assert.equal(r.isError, undefined);
     assert.doesNotMatch(JSON.stringify(r), /SECRET|gsc-token\.json/);
@@ -842,6 +842,8 @@ test("MCP: auth_status reports local mode and scope without a Google call or sec
   writeFileSync(key, "SECRET key data is never read for status");
   assert.deepEqual(await get({ GOOGLE_APPLICATION_CREDENTIALS: key }), { mode: "service_account", signedIn: true, tokenFilePresent: true, scopes: [scope], verified: false });
   assert.equal(f.calls.length, 0);
+  assert.deepEqual(readdirSync(cwd), [], "MCP startup and local auth_status write no project files");
+  assert.deepEqual(readdirSync(dir).sort(), ["fake-key.json", "gsc-token.json"]);
 });
 
 test("MCP: configured property defaults are local, explicit property wins and no default is written", async () => {
@@ -881,7 +883,8 @@ test("MCP: auth_status can discover the sole readable property without calling l
   for (const [entries, expected] of [[sites, { property, source: "only_readable" }],
     [[...sites, { siteUrl: "sc-domain:multi.com", permissionLevel: "siteOwner" }, { siteUrl: "https://third.com/", permissionLevel: "siteOwner" }], undefined]]) {
     const f = sitesFetch(entries);
-    const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file, SENSAI_GSC_CONFIG_DIR: tmp() }, tmp(), f);
+    const cwd = tmp(), config = tmp();
+    const c = await connect({ GOOGLE_APPLICATION_CREDENTIALS: file, SENSAI_GSC_CONFIG_DIR: config }, cwd, f);
     const status = (discoverProperty) => c.callTool({ name: "auth_status", arguments: { discoverProperty } });
     assert.equal((await status(false)).structuredContent.defaultProperty, undefined);
     assert.equal(f.calls.length, 0);
@@ -890,7 +893,9 @@ test("MCP: auth_status can discover the sole readable property without calling l
     assert.deepEqual(live.structuredContent.defaultProperty, expected);
     assert.equal(live.structuredContent.verified, false);
     assert.match(textOf(live), /Google returned the property list/);
-    assert.equal(f.calls.filter((call) => call.url.endsWith("/sites")).length, 1);
+    assert.deepEqual(f.calls.map(({ url }) => url), ["https://oauth2.googleapis.com/token", "https://www.googleapis.com/webmasters/v3/sites"]);
+    assert.deepEqual(readdirSync(cwd), []);
+    assert.deepEqual(readdirSync(config), []);
     const before = f.calls.length;
     assert.deepEqual((await status(false)).structuredContent.defaultProperty, expected);
     assert.equal(f.calls.length, before, "cached status is still local");
