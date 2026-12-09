@@ -33,13 +33,9 @@ These guides cover Node setup, the browser and headless login flows, token and e
 
 ## Install and quick start
 
-From the folder where you want the exports:
-
-```bash
-npx @sensaiio/gsc auth login
-npx @sensaiio/gsc check
-npx @sensaiio/gsc export
-```
+1. **Sign in.** Run `npx @sensaiio/gsc auth login`. This saves your read-only login and prints optional next steps. It does not check properties or fetch or write Search Console data.
+2. **Check access (optional).** Run `npx @sensaiio/gsc check` to find or confirm a readable property.
+3. **Export when you want files.** From the folder where you want the exports, run `npx @sensaiio/gsc export`. By default this exports 90 days of final data ending three days ago, writing the three `data/gsc-*.csv` files and `data/gsc-meta.json`. See [export flags](#export-flags) for property, date, and output options.
 
 `npx` fetches the package if needed. You can also install it with `npm install -g @sensaiio/gsc` and then run `sensai-gsc` directly.
 
@@ -58,7 +54,7 @@ npx @sensaiio/gsc export --demo
 
 ## Connect an MCP client
 
-Sign in once with `npx @sensaiio/gsc auth login` on the machine that runs the MCP server. The server reuses the saved login, or uses `GOOGLE_APPLICATION_CREDENTIALS` when configured. It uses stdio, not a hosted endpoint.
+Sign in once with `npx @sensaiio/gsc auth login` on the machine that runs the MCP server. The server reuses the saved login, or uses `GOOGLE_APPLICATION_CREDENTIALS` when configured. It uses stdio, not a hosted endpoint. Starting the server and calling `auth_status` with `{}` don't fetch Search Console data or create export files. Ask your agent to query or export when you need data.
 
 ### Claude Code
 
@@ -273,7 +269,7 @@ Use `sensai-gsc` after a global install, or replace it with `npx @sensaiio/gsc`.
 
 | Command | Flags and behavior |
 |---|---|
-| `auth login` | `--no-browser` prints the authorization URL and prompts for the redirect URL; default opens the browser. `--client-secret <path>` accepts an absolute path to your Google Desktop client JSON; see [configuration](#configuration) for precedence. |
+| `auth login` | Saves the login token and prints next steps; no property check or export. `--no-browser` prints the authorization URL and prompts for the redirect URL; default opens the browser. `--client-secret <path>` accepts an absolute path to your Google Desktop client JSON; see [configuration](#configuration) for precedence. |
 | `auth status` | Shows the active credential mode and checks whether Google accepts the credentials. |
 | `auth logout` | Attempts to revoke the saved OAuth login, then deletes the local token. Does not manage service-account keys. |
 | `check` | `--property <name>` selects an exact property (otherwise `GSC_PROPERTY` or the only readable property). `--out <dir>` changes the metadata folder (default `data`). `--demo` records a skipped check without contacting Google. |
@@ -387,7 +383,7 @@ For an interactive login on a machine without a browser:
 npx @sensaiio/gsc auth login --no-browser
 ```
 
-Open the printed link in a browser on any machine. After consent, copy the full `http://127.0.0.1:8085/...` URL from the address bar back into the terminal, even if the browser reports that the page could not load. The URL contains an authorization code. Paste it only into your own terminal, never into a chat, website, or support message.
+Open the printed link in a browser on any machine. After consent, copy the full `http://127.0.0.1:8085/...` URL from the address bar back into the terminal, even if the browser reports that the page could not load. The URL contains an authorization code. Paste it only into your own terminal, never into a chat, website, or support message. Once signed in, run `npx @sensaiio/gsc export` separately if you want CSV files.
 
 For unattended jobs, create a service account in a Google Cloud project with the Google Search Console API enabled. Add the account's email under **Search Console → Settings → Users and permissions**; Restricted is enough. Store its JSON key outside the repo, mode `600` on macOS/Linux (restrict access to your account on Windows), and set `GOOGLE_APPLICATION_CREDENTIALS` to the absolute path. `check` verifies file location, permissions on macOS/Linux, and, for Git projects, checks `.env` and scans tracked files and history for private keys. On Windows, Git checks are skipped with a warning if Git for Windows is not found under Program Files.
 

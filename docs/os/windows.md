@@ -4,7 +4,8 @@
 
 1. Install a supported Node.js LTS (Node 18 minimum) using the [official Windows `.msi`](https://nodejs.org/en/download) for x64 or ARM64. Reopen PowerShell or Command Prompt and check `node --version`, `npm.cmd --version`, and `npx.cmd --version`.
 2. In your working folder, run `npx.cmd @sensaiio/gsc auth login`. The app opens Google consent in the default browser. If needed, use `npx.cmd @sensaiio/gsc auth login --no-browser` and follow the [headless instructions](../../README.md#headless-and-server-use).
-3. Run `npx.cmd @sensaiio/gsc check` and `npx.cmd @sensaiio/gsc export`. Use `--demo` on either command for an offline test. The export writes three CSVs and `data\gsc-meta.json` under your current directory. CSVs are UTF-8 with LF line endings, including on Windows.
+3. Login saves only the token. Optionally run `npx.cmd @sensaiio/gsc check` to verify property access.
+4. When you want data files, run `npx.cmd @sensaiio/gsc export` separately. It writes the three CSVs and `data\gsc-meta.json` under your current directory. `check` and `export` both support `--demo` for offline use. CSVs are UTF-8 with LF line endings, including on Windows.
 4. Use `npx.cmd @sensaiio/gsc auth status` to verify access or `npx.cmd @sensaiio/gsc auth logout` to revoke and remove the saved login. The login file is `%USERPROFILE%\.config\sensai\gsc-token.json` (`$env:USERPROFILE` in PowerShell). Never open or share it; deny agent filesystem tools read access to that folder while letting the MCP server use it.
 
 ## Connect native Windows clients

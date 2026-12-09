@@ -7,10 +7,34 @@ import path from "node:path";
 import { tmp, writeServiceAccountKey } from "./helpers.mjs";
 
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
-const runCli = (cwd, argv, { flags = [], env = {} } = {}) => spawnSync(process.execPath, [...flags, cli, ...argv], {
-  cwd, encoding: "utf8", env: { ...process.env, GOOGLE_APPLICATION_CREDENTIALS: "", GSC_PROPERTY: "", ...env },
+const runCli = (cwd, argv, { flags = [], env = {}, input } = {}) => spawnSync(process.execPath, [...flags, cli, ...argv], {
+  cwd, encoding: "utf8", timeout: 15_000, input,
+  env: { ...process.env, GOOGLE_APPLICATION_CREDENTIALS: "", GSC_PROPERTY: "", ...env },
 });
 const run = (cwd, argv, opts) => runCli(cwd, ["export", ...argv], opts);
+
+for (const headless of [false, true]) {
+  test(`CLI: ${headless ? "headless" : "browser"} login exchanges one token, writes no data and lists next steps`, () => {
+    const cwd = tmp(), config = tmp();
+    const mock = fileURLToPath(new URL("./fixtures/mock-cli-login.cjs", import.meta.url));
+    const result = runCli(cwd, ["auth", "login", ...(headless ? ["--no-browser"] : [])], {
+      flags: ["--require", mock], input: headless ? "mock-code\n" : undefined,
+      env: { SENSAI_GSC_CONFIG_DIR: config, SENSAI_GSC_CLIENT_ID: "mock-client", SENSAI_GSC_CLIENT_SECRET: "mock-client-secret" },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readdirSync(config), ["gsc-token.json"]);
+    assert.equal(JSON.parse(readFileSync(path.join(config, "gsc-token.json"), "utf8")).refresh_token, "mock-refresh");
+    assert.deepEqual(readdirSync(cwd), [], "login leaves the working directory untouched");
+    assert.match(result.stdout, /Signed in with Google.*\n.*\n\s*Next steps \(optional\):/);
+    assert.match(result.stdout, /npx @sensaiio\/gsc check \[--property P\]/);
+    assert.match(result.stdout, /npx @sensaiio\/gsc export \[--property P\] \[--days 90\] \[--end-offset 3\] \[--out data\] \[--demo\]/);
+    assert.match(result.stdout, /90 days ending 3 days ago.*final.*data\/gsc-\*\.csv.*data\/gsc-meta\.json/);
+    for (const tool of ["list_properties", "get_property", "query_performance", "export_performance", "inspect_url",
+      "list_sitemaps", "get_sitemap", "analyze_export", "auth_status"]) assert.ok(result.stdout.includes(tool), tool);
+    assert.doesNotMatch(result.stdout, /mock-access|mock-refresh/);
+  });
+}
 
 test("CLI: custom flags and repeatable filters send the exact requested slice", () => {
   const cwd = tmp();

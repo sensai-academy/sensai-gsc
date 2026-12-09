@@ -4,7 +4,8 @@
 
 1. Install a supported Node.js LTS (Node 18 minimum) from your distribution if it provides a supported version, or follow the [official Node.js Linux download instructions](https://nodejs.org/en/download) for your architecture. Verify `node --version`, `npm --version`, and `npx --version` in a fresh shell. Install inside the distro when using [WSL](windows.md#wsl).
 2. In your working folder, run `npx @sensaiio/gsc auth login`. On a desktop, the app uses `xdg-open` for Google consent. On headless Linux or if the browser fails, use `npx @sensaiio/gsc auth login --no-browser`; open the link in your own browser and paste the full loopback redirect URL back into the terminal. See [headless instructions](../../README.md#headless-and-server-use).
-3. Run `npx @sensaiio/gsc check` to check property access, then `npx @sensaiio/gsc export` to create the three CSVs and `data/gsc-meta.json` under your current directory. Each supports `--demo` for an offline, synthetic run. CSVs are UTF-8 with LF line endings on every OS.
+3. Login saves only the token. Optionally run `npx @sensaiio/gsc check` to verify property access.
+4. When you want data files, run `npx @sensaiio/gsc export` separately. It writes the three CSVs and `data/gsc-meta.json` under your current directory. `check` and `export` both support `--demo` for offline use. CSVs are UTF-8 with LF line endings on every OS.
 4. Use `npx @sensaiio/gsc auth status` to verify access or `npx @sensaiio/gsc auth logout` to revoke and remove the saved login. OAuth uses `~/.config/sensai/gsc-token.json`. Never open or share it; deny agent filesystem tools read access to that folder while letting the MCP server use it.
 
 ## Connect your client
