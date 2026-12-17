@@ -6,6 +6,8 @@
 
 [![npm version](https://img.shields.io/npm/v/@sensaiio/gsc)](https://www.npmjs.com/package/@sensaiio/gsc) [![CI](https://github.com/sensai-academy/sensai-gsc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sensai-academy/sensai-gsc/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![Glama](https://glama.ai/mcp/servers/sensai-academy/sensai-gsc/badge)](https://glama.ai/mcp/servers/sensai-academy/sensai-gsc) [![MCP Badge](https://lobehub.com/badge/mcp/sensai-academy-sensai-gsc)](https://lobehub.com/mcp/sensai-academy-sensai-gsc)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-sensai-academy-sensai-gsc-6faa093b/badge.svg)](https://www.tensorblock.co/mcp/servers/github-sensai-academy-sensai-gsc-6faa093b)
+
 [SensAI Academy](https://sensai.io/en/) · [Product home](https://sensai.io/gsc/) · [Privacy policy](https://sensai.io/gsc/privacy/) · [Changelog](CHANGELOG.md)
 
 ## What it is
